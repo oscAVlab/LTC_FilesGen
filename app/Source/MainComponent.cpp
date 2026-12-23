@@ -144,9 +144,9 @@ void MtcPage::refresh()
 
 void MtcPage::paint (juce::Graphics& g)
 {
-    heading (g, colSrc, "Fuente");
-    heading (g, colOut, "Ajustes MTC");
-    heading (g, colGuide, "Ableton Live");
+    heading (g, cols[0], "Fuente");
+    heading (g, cols[1], "Ajustes MTC");
+    heading (g, cols[2], "Ableton Live");
     captionAbove (g, inCh, "Canal LTC");
     captionAbove (g, gH, "Inicio  H : M : S : F");
     captionAbove (g, gRate, "Frame rate");
@@ -155,16 +155,18 @@ void MtcPage::paint (juce::Graphics& g)
     captionAbove (g, offset, U ("Compensación extra"));
 }
 
-void MtcPage::resized()
-{
-    auto r = getLocalBounds().withTrimmedTop (22);
-    const int gap = 36, H = 34;
-    const int w = (r.getWidth() - 2 * gap) / 3;
-    colSrc = r.removeFromLeft (w); r.removeFromLeft (gap);
-    colOut = r.removeFromLeft (w); r.removeFromLeft (gap);
-    colGuide = r;
+int MtcPage::heightFor (int width) { return layout (width, false); }
+void MtcPage::resized() { layout (getWidth(), true); }
 
-    auto c = colSrc.withTrimmedTop (36);
+int MtcPage::layout (int width, bool apply)
+{
+    const int H = 34;
+    std::array<juce::Rectangle<int>, 3> c3;
+    const int total = 22 + flowColumns ({ 0, 22, width, 0 }, { 254, 246, width >= 580 && width < 880 ? 210 : 280 }, c3) + 12;
+    if (! apply) return total;
+    cols = c3;
+
+    auto c = cols[0].withTrimmedTop (36);
     auto seg = c.removeFromTop (H);
     modeLtc.setBounds (seg.removeFromLeft (seg.getWidth() / 2));
     modeGen.setBounds (seg);
@@ -186,7 +188,7 @@ void MtcPage::resized()
     pause.setBounds (b.removeFromLeft (bw)); b.removeFromLeft (8);
     stop.setBounds (b);
 
-    auto o = colOut.withTrimmedTop (36 + 24);
+    auto o = cols[1].withTrimmedTop (36 + 24);
     auto rr = o.removeFromTop (H);
     mtcRate.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 6)); rr.removeFromLeft (12);
     fw.setBounds (rr);
@@ -197,7 +199,8 @@ void MtcPage::resized()
     o.removeFromTop (12);
     stats.setBounds (o.removeFromTop (24).translated (-5, 0));
 
-    guide.setBounds (colGuide.withTrimmedTop (34).translated (-5, 0));
+    guide.setBounds (cols[2].withTrimmedTop (34).translated (-5, 0));
+    return total;
 }
 
 // =====================================================================  Generar archivos
@@ -307,43 +310,46 @@ void FilesPage::run()
 
 void FilesPage::paint (juce::Graphics& g)
 {
-    heading (g, c1, "Tiempo");
-    heading (g, c2, "Formato");
-    heading (g, c3, "Varios archivos");
+    heading (g, cols[0], "Tiempo");
+    heading (g, cols[1], "Formato");
+    heading (g, cols[2], "Varios archivos");
     captionAbove (g, offH, "Offset inicial  H : M : S : F");
     captionAbove (g, durH, U ("Duración por archivo  H : M : S"));
     captionAbove (g, fps, "FPS"); captionAbove (g, sync, "Modo sync"); captionAbove (g, bits, "Bit depth"); captionAbove (g, srate, "Sample rate");
     captionAbove (g, numFiles, U ("Número de archivos")); captionAbove (g, intH, "Intervalo  H : M");
 }
 
-void FilesPage::resized()
+void FilesPage::resized() { layout (getWidth(), true); }
+
+int FilesPage::layout (int width, bool apply)
 {
-    auto r = getLocalBounds().withTrimmedTop (20);
-    auto bottom = r.withTrimmedTop (250).withHeight (60);
-    const int gap = 36, w = (r.getWidth() - 2 * gap) / 3;
-    c1 = r.removeFromLeft (w); r.removeFromLeft (gap);
-    c2 = r.removeFromLeft (w); r.removeFromLeft (gap);
-    c3 = r;
+    std::array<juce::Rectangle<int>, 3> c3;
+    const int total = 20 + flowColumns ({ 0, 20, width, 0 }, { 188, 168, 110 }, c3);
+    if (! apply) return total + 28 + 50 + 40;
+    cols = c3;
+    juce::Rectangle<int> bottom (0, total + 28, width, 50);
     auto row4 = [] (juce::Rectangle<int> row, std::initializer_list<juce::Component*> cs)
     {
         const int n = (int) cs.size(), cw = (row.getWidth() - (n - 1) * 8) / n;
         for (auto* c : cs) { c->setBounds (row.removeFromLeft (cw)); row.removeFromLeft (8); }
     };
-    auto a = c1.withTrimmedTop (36 + 30);
+    auto a = cols[0].withTrimmedTop (36 + 30);
     row4 (a.removeFromTop (44), { &offH, &offM, &offS, &offF });
     a.removeFromTop (34);
     row4 (a.removeFromTop (44), { &durH, &durM, &durS });
-    auto b = c2.withTrimmedTop (36 + 30);
+    auto b = cols[1].withTrimmedTop (36 + 30);
     row4 (b.removeFromTop (34), { &fps, &sync });
     b.removeFromTop (34);
     row4 (b.removeFromTop (34), { &bits, &srate });
-    auto c = c3.withTrimmedTop (36 + 30);
+    auto c = cols[2].withTrimmedTop (36 + 30);
     auto rr = c.removeFromTop (44);
     numFiles.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 6)); rr.removeFromLeft (12);
     intH.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 4)); rr.removeFromLeft (8);
     intM.setBounds (rr);
-    gen.setBounds (bottom.removeFromRight (320).withSizeKeepingCentre (320, 50));
-    status.setBounds (bottom);
+    const bool narrow = width < 580;
+    gen.setBounds (narrow ? bottom : bottom.removeFromRight (320));
+    status.setBounds (narrow ? bottom.translated (0, 52).withHeight (30) : bottom);
+    return total + 28 + 50 + 40;
 }
 
 // =====================================================================  Ventana
@@ -382,7 +388,16 @@ MainComponent::MainComponent()
     addAndMakeVisible (theme);
     theme.setWantsKeyboardFocus (false);
     theme.onClick = [this] { setDark (! dark); };
-    for (juce::Component* c : { (juce::Component*) &mtc, (juce::Component*) &files, (juce::Component*) &set, (juce::Component*) &clock, (juce::Component*) &outputs })
+    mtcView.setViewedComponent (&mtc, false);
+    filesView.setViewedComponent (&files, false);
+    for (auto* v : { &mtcView, &filesView })
+    {
+        v->setScrollBarsShown (true, false);
+        v->setScrollBarThickness (10);
+        v->setWantsKeyboardFocus (false);
+    }
+    outputs.onToggle = [this] { resized(); repaint(); };
+    for (juce::Component* c : { (juce::Component*) &mtcView, (juce::Component*) &filesView, (juce::Component*) &set, (juce::Component*) &clock, (juce::Component*) &outputs })
         addChildComponent (c);
     dm.addAudioCallback (&engine);
     setSize (1240, 780);
@@ -410,8 +425,7 @@ void MainComponent::timerCallback()
 void MainComponent::showPage (int p)
 {
     page = juce::jlimit (0, 2, p);
-    mtc.setVisible (page == 0); files.setVisible (page == 1); set.setVisible (page == 2);
-    clock.setVisible (page != 1); outputs.setVisible (page != 1);
+    resized();
     for (int i = 0; i < 3; ++i) tabs[i].setToggleState (i == page, juce::dontSendNotification);
     appProps.getUserSettings()->setValue ("page", page);
     if (isShowing()) grabKeyboardFocus();
@@ -444,8 +458,8 @@ static void drawMark (juce::Graphics& g, juce::Rectangle<float> r)
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (panel);
-    auto r = getLocalBounds().reduced (32, 0);
-    auto head = r.removeFromTop (64);
+    auto r = getLocalBounds().reduced (margin, 0);
+    auto head = r.removeFromTop (juce::jmin (headH, 64));
     drawMark (g, juce::Rectangle<float> (30.0f, 20.0f).withCentre ({ (float) head.getX() + 15.0f, (float) head.getCentreY() }));
     head.removeFromLeft (30 + 16);
     g.setColour (text);
@@ -453,10 +467,10 @@ void MainComponent::paint (juce::Graphics& g)
     g.setFont (f);
     g.drawText ("Generador LTC", head, juce::Justification::centredLeft);
     g.setColour (line);
-    g.fillRect (0, 64, getWidth(), 1);
+    g.fillRect (0, headH, getWidth(), 1);
 
     // pie: versión y logotipo completo, pequeño, abajo a la derecha
-    auto foot = r.removeFromBottom (36);
+    auto foot = r.removeFromBottom (footH);
     const auto& logo = dark ? logoDark : logoLight;
     if (logo.isValid())
     {
@@ -472,18 +486,63 @@ void MainComponent::paint (juce::Graphics& g)
 
 void MainComponent::resized()
 {
-    auto r = getLocalBounds().reduced (32, 0);
-    auto head = r.removeFromTop (64);
-    theme.setBounds (head.removeFromRight (80).withSizeKeepingCentre (80, 32));
-    head.removeFromRight (20);
-    auto t = head.removeFromRight (450).withSizeKeepingCentre (450, 32);
-    for (int i = 0; i < 3; ++i) { tabs[i].setBounds (t.removeFromLeft (150)); }
+    if (getWidth() <= 0) return;
+    const bool narrow = getWidth() < 860, low = getHeight() < 700;
+    margin = getWidth() < 700 ? 16 : 32;
+    headH = narrow ? 98 : 64;
+    footH = low ? 28 : 36;
+
+    auto r = getLocalBounds().reduced (margin, 0);
+    auto head = r.removeFromTop (headH);
+    auto bar = head.removeFromTop (narrow ? 54 : headH);
+    theme.setBounds (bar.removeFromRight (80).withSizeKeepingCentre (80, 32));
+    bar.removeFromRight (20);
+    auto t = narrow ? head.removeFromTop (34) : bar.removeFromRight (450).withSizeKeepingCentre (450, 32);
+    const int tw = t.getWidth() / 3;
+    for (int i = 0; i < 3; ++i) tabs[i].setBounds (i == 2 ? t : t.removeFromLeft (tw));
     r.removeFromTop (1);
-    r.removeFromBottom (36);
-    files.setBounds (r);
-    clock.setBounds (r.removeFromTop (124));
-    outputs.setBounds (r.removeFromBottom (74));
-    mtc.setBounds (r);
-    set.setBounds (r);
+    r.removeFromBottom (footH);
+
+    bool showPageArea = true;
+    clock.setVisible (page != 1); outputs.setVisible (page != 1);
+    if (page != 1)
+    {
+        clock.setBounds (r.removeFromTop (low || getWidth() < 700 ? 88 : 124));
+        outputs.setCollapsible (low || r.getWidth() < 1056);
+        const int oh = outputs.heightFor (r.getWidth());
+        // desplegadas en una ventana pequeña ocupan el sitio de la página mientras están abiertas
+        showPageArea = oh <= 74 || r.getHeight() - oh >= 320;
+        outputs.setBounds (showPageArea ? r.removeFromBottom (oh) : r);
+        outputs.resized();
+    }
+    mtcView.setVisible (page == 0 && showPageArea);
+    filesView.setVisible (page == 1);
+    set.setVisible (page == 2 && showPageArea);
+
+    auto fit = [&r] (juce::Viewport& v, auto& content)
+    {
+        v.setBounds (r);
+        const int full = content.heightFor (r.getWidth());
+        const int w = full > r.getHeight() ? r.getWidth() - 16 : r.getWidth();
+        content.setSize (w, juce::jmax (r.getHeight(), content.heightFor (w)));
+    };
+    if (page == 0) fit (mtcView, mtc);
+    if (page == 1) fit (filesView, files);
+    if (page == 2) set.setBounds (r);
+}
+
+// =====================================================================  Escala
+float ScaledContent::scaleFor (int w, int h)
+{
+    const float grow = juce::jmin ((float) w / 1240.0f, (float) h / 780.0f);
+    if (grow > 1.0f) return juce::jmin (grow, 3.0f);
+    return juce::jlimit (0.7f, 1.0f, juce::jmin ((float) w / 520.0f, (float) h / 600.0f));
+}
+
+void ScaledContent::resized()
+{
+    const float s = scaleFor (getWidth(), getHeight());
+    main.setTransform (juce::AffineTransform::scale (s));
+    main.setBounds (0, 0, (int) std::ceil ((float) getWidth() / s), (int) std::ceil ((float) getHeight() / s));
 }
 } // namespace ltcapp

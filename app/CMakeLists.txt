@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(LTC_VERSION 0.2.0)          # versión de paquete (macOS)
-set(LTC_VERSION_SHORT "0.2")    # versión osc[AV]lab (v0.1, v0.2, ...)
+set(LTC_VERSION 0.3.0)          # versión de paquete (macOS)
+set(LTC_VERSION_SHORT "0.3")    # versión osc[AV]lab (v0.1, v0.2, ...)
 project(OSCAVLAB_LTC VERSION ${LTC_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -27,6 +27,7 @@ if(LTC_APP)
         COMPANY_NAME "osc[AV]lab"
         BUNDLE_ID "com.oscavlab.ltc"
         VERSION ${LTC_VERSION}
+        ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icono.png"   # provisional: para cambiarlo, sustituir ese PNG (1024 x 1024)
         MICROPHONE_PERMISSION_ENABLED TRUE
         MICROPHONE_PERMISSION_TEXT "Generador LTC necesita la entrada de audio para leer el LTC.")
 

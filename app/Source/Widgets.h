@@ -20,6 +20,12 @@ enum class Tint { Text, Dim };
 void setTint (juce::Label&, Tint);
 void restyleTree (juce::Component&);
 
+// Devuelve el teclado a la ventana (atajos) al terminar de escribir
+void releaseKeyboard (juce::Component& from);
+
+// Reparte bloques en 3, 2 o 1 columnas según el ancho. heights = alto que necesita cada bloque. Devuelve el alto total.
+int flowColumns (juce::Rectangle<int> area, const std::array<int, 3>& heights, std::array<juce::Rectangle<int>, 3>& out);
+
 // Diálogos propios (no paran el audio). La respuesta es el índice del botón; Escape = el último.
 void ask (const juce::String& title, const juce::String& message, const juce::StringArray& buttons, std::function<void (int)>);
 void askText (const juce::String& title, const juce::String& value, const juce::String& okLabel, std::function<void (juce::String)>);
@@ -88,10 +94,18 @@ public:
     void refresh();
     void refreshChannels();
     void refreshDestinations();
+    void setCollapsible (bool);              // en ventanas pequeñas se pliega en una línea
+    bool isOpen() const { return ! collapsible || open; }
+    int heightFor (int width);
+    std::function<void()> onToggle;
     static void fillChannels (juce::ComboBox&, const juce::StringArray& names, const juce::BigInteger& active, int selected);
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refreshChannels(); }
+    int layout (int width, bool apply);
     Engine& engine; MidiOut& midi; juce::AudioDeviceManager& dm; juce::PropertiesFile& props;
+    bool collapsible = false, open = false;
+    juce::TextButton toggle { "SALIDAS" };
+    juce::String summary;
     juce::TextButton audioBtn { U ("INTERFAZ DE AUDIO…") }, refreshBtn { "ACTUALIZAR" };
     juce::ComboBox dest, outCh;
     juce::ToggleButton ltcOut { "Sacar LTC por audio" };

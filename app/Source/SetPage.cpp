@@ -5,14 +5,25 @@ namespace ltcapp
 {
 using namespace colours;
 
-static constexpr int rowH = 46;
-
 // Columnas comunes a la cabecera y a las filas
 struct Cols
 {
     juce::Rectangle<int> num, play, name, start, dur, end, del;
-    explicit Cols (juce::Rectangle<int> r)
+    Cols (juce::Rectangle<int> r, bool twoLines)
     {
+        if (twoLines)       // ventana estrecha: arriba el nombre, debajo los tiempos con su rótulo
+        {
+            auto top = r.removeFromTop (44);
+            num = top.removeFromLeft (36);
+            play = top.removeFromLeft (44); top.removeFromLeft (8);
+            del = top.removeFromRight (34); top.removeFromRight (2);
+            name = top;
+            auto low = r.withTrimmedTop (18).withHeight (36).withTrimmedLeft (8);
+            start = low.removeFromLeft (162); low.removeFromLeft (12);
+            dur = low.removeFromLeft (118); low.removeFromLeft (12);
+            end = low.removeFromLeft (142);
+            return;
+        }
         num = r.removeFromLeft (44);
         play = r.removeFromLeft (44); r.removeFromLeft (12);
         del = r.removeFromRight (36); r.removeFromRight (4);
@@ -44,7 +55,7 @@ public:
         name.setTextToShowWhenEmpty ("Nombre del tema", dim);
         name.setIndents (8, 6);
         name.onTextChange = [this] { if (auto* x = page.beginEdit (uid, 0)) { x->name = name.getText(); page.changed(); } };
-        name.onReturnKey = name.onEscapeKey = [this] { page.getParentComponent()->grabKeyboardFocus(); };
+        name.onReturnKey = name.onEscapeKey = [this] { releaseKeyboard (*this); };
 
         start.setValues ({ s.start.h, s.start.m, s.start.s, s.start.f });
         start.onChange = [this]
@@ -96,11 +107,17 @@ public:
         g.fillRect (0, getHeight() - 1, getWidth(), 1);
         g.setColour (selected ? accentText : dim);
         g.setFont (mono (15.0f));
-        g.drawText (juce::String (index + 1), Cols (getLocalBounds()).num, juce::Justification::centred);
+        g.drawText (juce::String (index + 1), Cols (getLocalBounds(), page.twoLines).num, juce::Justification::centred);
+        if (page.twoLines)
+        {
+            captionAbove (g, start, "Inicio  H : M : S : F");
+            captionAbove (g, dur, U ("Duración  H : M : S"));
+            captionAbove (g, end, "Al terminar");
+        }
     }
     void resized() override
     {
-        const Cols c (getLocalBounds().withTrimmedBottom (1));
+        const Cols c (getLocalBounds().withTrimmedBottom (1), page.twoLines);
         play.setBounds (c.play.withSizeKeepingCentre (40, 32));
         name.setBounds (c.name.withSizeKeepingCentre (c.name.getWidth(), 32));
         start.setBounds (c.start.withSizeKeepingCentre (c.start.getWidth(), 33).translated (0, 1));
@@ -113,7 +130,7 @@ public:
     void mouseDrag (const juce::MouseEvent& e) override
     {
         if (e.getDistanceFromDragStart() < 6) return;
-        const int target = e.getEventRelativeTo (&page.rowsHolder).y / rowH;
+        const int target = e.getEventRelativeTo (&page.rowsHolder).y / page.rowH;
         page.moveSong (uid, target);
     }
     void mouseUp (const juce::MouseEvent&) override { page.dragUid = -1; }
@@ -133,7 +150,7 @@ SetPage::SetPage (Engine& e, juce::File presetFolder, juce::File workingFile)
     : engine (e), library (std::move (presetFolder)), working (std::move (workingFile))
 {
     for (juce::Component* c : { (juce::Component*) &setName, (juce::Component*) &rate, (juce::Component*) &add, (juce::Component*) &undoBtn, (juce::Component*) &go,
-                                (juce::Component*) &pause, (juce::Component*) &stop, (juce::Component*) &view, (juce::Component*) &message, (juce::Component*) &list,
+                                (juce::Component*) &pause, (juce::Component*) &stop, (juce::Component*) &presetsBtn, (juce::Component*) &view, (juce::Component*) &message, (juce::Component*) &list,
                                 (juce::Component*) &save, (juce::Component*) &saveAs, (juce::Component*) &fresh, (juce::Component*) &del, (juce::Component*) &imp,
                                 (juce::Component*) &exp })
     {
@@ -149,7 +166,7 @@ SetPage::SetPage (Engine& e, juce::File presetFolder, juce::File workingFile)
     setName.setTextToShowWhenEmpty ("Nombre del set", dim);
     setName.setIndents (8, 6);
     setName.onTextChange = [this] { current.name = setName.getText(); changed(); };
-    setName.onReturnKey = setName.onEscapeKey = [this] { getParentComponent()->grabKeyboardFocus(); };
+    setName.onReturnKey = setName.onEscapeKey = [this] { releaseKeyboard (setName); };
 
     for (int i = 0; i < tc::NumRates; ++i) rate.addItem (juce::String (tc::rate (i).label) + " fps", i + 1);
     rate.onChange = [this]
@@ -167,6 +184,7 @@ SetPage::SetPage (Engine& e, juce::File presetFolder, juce::File workingFile)
     pause.onClick = [this] { togglePause(); };
     stop.onClick = [this] { if (engine.mode.load() == 2) engine.stop(); };
 
+    presetsBtn.onClick = [this] { showPresets = ! showPresets; resized(); repaint(); };
     list.setRowHeight (32);
     list.setOutlineThickness (1);
     save.onClick = [this] { savePreset(); };
@@ -301,7 +319,7 @@ void SetPage::select (int uid) { selectedUid = uid; refresh(); }
 void SetPage::launch (int uid)
 {
     // un nombre a medio escribir no debe quedarse con el teclado cuando empieza el tema
-    if (auto* p = getParentComponent()) if (isShowing()) p->grabKeyboardFocus();
+    if (isShowing()) releaseKeyboard (*this);
     engine.launch (uid);
 }
 
@@ -514,66 +532,105 @@ void SetPage::listBoxItemClicked (int i, const juce::MouseEvent&)
 // =====================================================================  Dibujo
 void SetPage::paint (juce::Graphics& g)
 {
-    const Cols c (header);
-    auto cap = [&g] (juce::Rectangle<int> r, const juce::String& t) { caption (g, r.withTrimmedBottom (5), t); };
-    cap (c.name, "Tema");
-    cap (c.start, "Inicio  H : M : S : F");
-    cap (c.dur, U ("Duración  H : M : S"));
-    cap (c.end, "Al terminar");
+    if (view.isVisible() && ! twoLines)
+    {
+        const Cols c (header, false);
+        auto cap = [&g] (juce::Rectangle<int> r, const juce::String& t) { caption (g, r.withTrimmedBottom (5), t); };
+        cap (c.name, "Tema");
+        cap (c.start, "Inicio  H : M : S : F");
+        cap (c.dur, U ("Duración  H : M : S"));
+        cap (c.end, "Al terminar");
+    }
     g.setColour (line);
-    g.fillRect (header.withTop (header.getBottom() - 1));
-    heading (g, side, "Presets");
+    if (view.isVisible()) g.fillRect (header.withTop (header.getBottom() - 1));
+    if (! compact) heading (g, side, "Presets");
 
-    if (rows.empty())
+    if (rows.empty() && view.isVisible())
     {
         g.setColour (dim);
         g.setFont (sans (16.0f));
         g.drawFittedText (U ("Añade el primer tema y ponle su hora de inicio.\nSi dejas la duración a cero, el tema sigue hasta que lo pares."),
-                          view.getBounds().reduced (40), juce::Justification::centred, 3);
+                          view.getBounds().reduced (12), juce::Justification::centred, 4);
     }
     if (overlapText.isNotEmpty())
     {
         g.setColour (warn);
         g.setFont (sans (13.0f));
-        g.drawText (overlapText, header.getX(), view.getBottom() + 4, view.getWidth(), 18, juce::Justification::centredLeft);
+        g.drawText (overlapText, header.getX(), go.getY() - 22, getWidth() - header.getX(), 18, juce::Justification::centredLeft);
     }
 }
 
+// Sólo mueve lo que ya existe: ni recrea filas ni toca el set, así que se puede cambiar en pleno directo.
 void SetPage::resized()
 {
-    auto r = getLocalBounds().withTrimmedTop (14);
-    side = r.removeFromRight (250);
-    r.removeFromRight (32);
+    compact = getWidth() < 960;
+    auto r = getLocalBounds().withTrimmedTop (compact ? 8 : 14);
+    if (! compact)
+    {
+        side = r.removeFromRight (250);
+        r.removeFromRight (32);
+    }
+    const bool presetsHere = ! compact || showPresets, songsHere = ! compact || ! showPresets;
+    presetsBtn.setVisible (compact);
+    presetsBtn.setToggleState (showPresets, juce::dontSendNotification);
 
+    auto small = [] (juce::Component& c, juce::Rectangle<int> b) { c.setBounds (b.withSizeKeepingCentre (b.getWidth(), 32)); };
     auto top = r.removeFromTop (36);
-    undoBtn.setBounds (top.removeFromRight (100).withSizeKeepingCentre (100, 32)); top.removeFromRight (8);
-    add.setBounds (top.removeFromRight (130).withSizeKeepingCentre (130, 32)); top.removeFromRight (16);
-    rate.setBounds (top.removeFromRight (120).withSizeKeepingCentre (120, 32)); top.removeFromRight (16);
-    setName.setBounds (top);
+    if (compact) { small (presetsBtn, top.removeFromRight (100)); top.removeFromRight (12); }
+    const bool twoRows = r.getWidth() < 720;
+    auto tools = top;
+    // en ventanas estrechas, los botones de temas dejan su sitio a la lista de presets
+    const bool showTools = songsHere || ! twoRows;
+    for (juce::Component* c : { (juce::Component*) &undoBtn, (juce::Component*) &add, (juce::Component*) &rate }) c->setVisible (showTools);
+    if (twoRows) { setName.setBounds (top); if (showTools) { r.removeFromTop (6); tools = r.removeFromTop (36); } }
+    small (undoBtn, tools.removeFromRight (100)); tools.removeFromRight (8);
+    small (add, tools.removeFromRight (130)); tools.removeFromRight (16);
+    small (rate, twoRows ? tools.removeFromLeft (120) : tools.removeFromRight (120)); tools.removeFromRight (16);
+    if (! twoRows) setName.setBounds (tools);
 
-    r.removeFromBottom (12);
+    r.removeFromBottom (compact ? 8 : 12);
     auto bottom = r.removeFromBottom (44);
-    go.setBounds (bottom.removeFromLeft (bottom.getWidth() - 2 * 128)); bottom.removeFromLeft (8);
-    pause.setBounds (bottom.removeFromLeft (120)); bottom.removeFromLeft (8);
+    const int bw = r.getWidth() < 640 ? 84 : 120;
+    go.setBounds (bottom.removeFromLeft (bottom.getWidth() - 2 * (bw + 8))); bottom.removeFromLeft (8);
+    pause.setBounds (bottom.removeFromLeft (bw)); bottom.removeFromLeft (8);
     stop.setBounds (bottom);
     r.removeFromBottom (26);
 
-    header = r.removeFromTop (30);
+    if (compact) side = r.withTrimmedTop (8);
+    for (juce::Component* c : { (juce::Component*) &list, (juce::Component*) &save, (juce::Component*) &saveAs, (juce::Component*) &fresh,
+                                (juce::Component*) &del, (juce::Component*) &imp, (juce::Component*) &exp, (juce::Component*) &message }) c->setVisible (presetsHere);
+    view.setVisible (songsHere);
+
+    // se queda a la vista el mismo tema aunque cambie el alto de las filas
+    const double firstRow = (double) view.getViewPositionY() / rowH;
+    twoLines = r.getWidth() < 740;
+    rowH = twoLines ? 104 : 46;
+    header = r.removeFromTop (twoLines ? 8 : 30);
     view.setBounds (r);
     const bool scroll = (int) rows.size() * rowH > r.getHeight();
     header.setWidth (r.getWidth() - (scroll ? 12 : 0));
     rowsHolder.setSize (header.getWidth(), (int) rows.size() * rowH);
-    for (int i = 0; i < (int) rows.size(); ++i) rows[(size_t) i]->setBounds (0, i * rowH, rowsHolder.getWidth(), rowH);
-
-    auto s = side.withTrimmedTop (34);
-    message.setBounds (s.removeFromBottom (36));
-    auto pair = [&s] (juce::Component& a, juce::Component& b)
+    for (int i = 0; i < (int) rows.size(); ++i)
     {
-        auto row = s.removeFromBottom (32); s.removeFromBottom (8);
-        a.setBounds (row.removeFromLeft (row.getWidth() / 2 - 4)); row.removeFromLeft (8);
-        b.setBounds (row);
-    };
-    pair (imp, exp); pair (fresh, del); pair (save, saveAs);
+        rows[(size_t) i]->setBounds (0, i * rowH, rowsHolder.getWidth(), rowH);
+        rows[(size_t) i]->resized();
+        rows[(size_t) i]->repaint();
+    }
+    view.setViewPosition (0, juce::roundToInt (firstRow * rowH));
+
+    layoutPresets (compact ? side : side.withTrimmedTop (34));
+}
+
+void SetPage::layoutPresets (juce::Rectangle<int> s)
+{
+    message.setBounds (s.removeFromBottom (compact ? 22 : 36));
+    juce::Component* const buttons[] = { &save, &saveAs, &fresh, &del, &imp, &exp };
+    const int perRow = s.getWidth() >= 480 ? 3 : 2, lines = 6 / perRow;
+    auto area = s.removeFromBottom (lines * 40);
+    s.removeFromBottom (2);
+    const int bw = (area.getWidth() - (perRow - 1) * 8) / perRow;
+    for (int i = 0; i < 6; ++i)
+        buttons[i]->setBounds (area.getX() + (i % perRow) * (bw + 8), area.getY() + 6 + (i / perRow) * 40, bw, 32);
     list.setBounds (s);
 }
 } // namespace ltcapp
