@@ -1,0 +1,16 @@
+# Comprueba que la app compila en macOS y pasa las pruebas del motor
+name: App Mac
+on:
+  pull_request:
+    paths: ["app/**", ".github/workflows/app-mac.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compilar:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S app -B build -DCMAKE_BUILD_TYPE=Release -DLTC_TESTS=ON
+      - run: cmake --build build --target LtcTests OscAVlabLTC -j 4
+      - run: ./build/LtcTests_artefacts/Release/LtcTests

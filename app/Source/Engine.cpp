@@ -64,7 +64,7 @@ void Engine::hardLocate (double pos, double atSample, int rateId, State st)
 
 void Engine::stopClock (State st)
 {
-    if (clockRunning && mode.load() == 1) genPos = posAt ((double) S);
+    if (clockRunning && isGen (mode.load())) genPos = posAt ((double) S);
     clockRunning = false; running = false;
     state = (int) st;
 }
@@ -126,21 +126,73 @@ void Engine::onLtcFrame (const tc::LtcFrame& d)
     state = (int) State::Lock;
 }
 
-void Engine::process (const float* const* in, int numIn, float* const* out, int numOut, int n, uint64_t hostNs)
+// =====================================================================  Set list
+void Engine::setCues (const std::vector<Cue>& list)
 {
-    for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
-    blockNs = hostNs != 0 ? hostNs : hostNowNs();
-    const int m = mode.load();
+    const juce::SpinLock::ScopedLockType sl (cuesLock);
+    numCues = juce::jmin ((int) list.size(), maxCues);
+    std::copy_n (list.begin(), numCues, cues.begin());
+    cuesChanged = true;
+}
 
+void Engine::launch (int uid)
+{
+    if (mode.load() != 2) setMode (2);
+    cmdLaunch = uid;
+}
+
+void Engine::startCue (const Cue& c)
+{
+    active = c;
+    genPos = (double) c.start;
+    activeUid = c.uid; cueStart = (double) c.start; cueEnd = activeEnd();
+    ++launchCount;
+    hardLocate (genPos, (double) S, c.rate, State::Play);
+}
+
+bool Engine::finishCue()
+{
+    const juce::SpinLock::ScopedTryLockType tl (cuesLock);
+    if (! tl.isLocked()) return false;
+    for (int i = 0; i + 1 < numCues; ++i)
+        if (cues[(size_t) i].uid == active.uid && cues[(size_t) i].chain)
+        {
+            startCue (cues[(size_t) i + 1]);
+            return true;
+        }
+    const double end = activeEnd();
+    stopClock (State::Fin);
+    genPos = end;
+    return true;
+}
+
+// cambios de duración hechos en el tema que ya suena
+void Engine::refreshActiveCue()
+{
+    const juce::SpinLock::ScopedTryLockType tl (cuesLock);
+    if (! tl.isLocked() || ! cuesChanged) return;
+    cuesChanged = false;
+    for (int i = 0; i < numCues; ++i)
+    {
+        const auto& c = cues[(size_t) i];
+        if (c.uid == active.uid && c.rate == active.rate && c.start == active.start) { active.length = c.length; cueEnd = activeEnd(); }
+    }
+}
+
+// =====================================================================  Bloque de audio
+void Engine::handleCommands()
+{
+    const int m = mode.load();
     if (cmdReset.exchange (false))
     {
         clockRunning = false; running = false; good = 0; lastAbs = INT64_MIN; haveLtc = false;
         state = (int) (m == 0 ? State::Buscando : State::Parado);
-        genPos = (double) genStart.load();
+        genPos = m == 2 ? 0.0 : (double) genStart.load();
+        active = {}; activeUid = -1; cueStart = 0.0; cueEnd = -1.0;
         encoder.reset();
+        midi.newGeneration();
     }
 
-    // ---- comandos del generador ----
     if (m == 1)
     {
         if (cmdStop.exchange (false))
@@ -155,15 +207,66 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
         if (cmdPlay.exchange (false) && ! clockRunning) hardLocate (genPos, (double) S, genRate.load(), State::Play);
         if (! clockRunning) genPos = juce::jmax (genPos, 0.0);
     }
-    else { cmdPlay = cmdPause = cmdStop = false; }
+    else if (m == 2)
+    {
+        refreshActiveCue();
+        const int uid = cmdLaunch.exchange (-1);
+        if (uid >= 0)
+        {
+            cmdPlay = cmdPause = cmdStop = false;
+            const juce::SpinLock::ScopedTryLockType tl (cuesLock);
+            if (! tl.isLocked()) cmdLaunch = uid;           // la interfaz está escribiendo la lista: en el próximo bloque
+            else for (int i = 0; i < numCues; ++i) if (cues[(size_t) i].uid == uid) { startCue (cues[(size_t) i]); break; }
+        }
+        if (cmdStop.exchange (false) && active.uid >= 0)
+        {
+            stopClock (State::Parado);
+            genPos = (double) active.start;                 // vuelve al inicio del tema
+            midi.newGeneration();
+            sendFullFrame ((int64_t) genPos, blockNs);
+        }
+        if (cmdPause.exchange (false) && clockRunning) stopClock (State::Pausa);
+        if (cmdPlay.exchange (false) && ! clockRunning && active.uid >= 0 && state.load() != (int) State::Fin)
+            hardLocate (genPos, (double) S, active.rate, State::Play);
+    }
+    else { cmdPlay = cmdPause = cmdStop = false; cmdLaunch = -1; }
 
     if (cmdFF.exchange (false))
     {
         const double comp = m == 0 ? compSamples : 0.0;
-        const double p = clockRunning ? posAt ((double) S + comp) : (m == 1 ? genPos : (double) (lastAbs == INT64_MIN ? 0 : lastAbs));
+        const double p = clockRunning ? posAt ((double) S + comp) : (isGen (m) ? genPos : (double) (lastAbs == INT64_MIN ? 0 : lastAbs));
         if (! clockRunning && m == 1) clockRate = genRate.load();
         sendFullFrame ((int64_t) std::floor (p), blockNs);
     }
+}
+
+void Engine::process (const float* const* in, int numIn, float* const* out, int numOut, int n, uint64_t hostNs)
+{
+    for (int c = 0; c < numOut; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
+    const uint64_t base = hostNs != 0 ? hostNs : hostNowNs();
+    blockNs = base;
+    handleCommands();
+
+    // El bloque se parte justo donde acaba un tema, para parar o encadenar en su muestra exacta.
+    int off = 0;
+    while (off < n)
+    {
+        int len = n - off;
+        blockNs = base + (uint64_t) ((double) off / sr * 1.0e9);
+        if (mode.load() == 2 && clockRunning && active.length > 0)
+        {
+            const double left = std::ceil (s0 + (activeEnd() - pos0) / rate - (double) S - 1.0e-6);
+            if (left <= 0.0) { if (finishCue()) continue; }
+            else if (left < (double) len) len = (int) left;
+        }
+        slice (in, numIn, out, numOut, off, len, blockNs);
+        off += len;
+    }
+}
+
+void Engine::slice (const float* const* in, int numIn, float* const* out, int numOut, int off, int n, uint64_t ns0)
+{
+    const int m = mode.load();
 
     // ---- entrada LTC ----
     if (m == 0)
@@ -171,7 +274,7 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
         const int ch = inChannel.load();
         if (ch < numIn && in[ch] != nullptr)
         {
-            decoder.process (in[ch], n, S, [this] (const tc::LtcFrame& f) { onLtcFrame (f); });
+            decoder.process (in[ch] + off, n, S, [this] (const tc::LtcFrame& f) { onLtcFrame (f); });
             const float l = decoder.takeLevel();
             inLevel = juce::jmax (l, inLevel.load() * 0.85f);
         }
@@ -202,8 +305,9 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
             const double t = s0 + ((double) nextQ / 4.0 - pos0) / rate;      // muestra (dominio del reloj)
             const double tOut = t - comp - offS;                              // muestra de salida equivalente
             if (tOut >= blockEnd) break;
+            if (m == 2 && active.length > 0 && (double) nextQ / 4.0 >= activeEnd()) break;    // nada más allá del final del tema
             const double rel = juce::jmax (0.0, tOut - (double) S);
-            const uint64_t ns = blockNs + (uint64_t) (rel / sr * 1.0e9);
+            const uint64_t ns = ns0 + (uint64_t) (rel / sr * 1.0e9);
             uint8_t msg[2];
             tc::quarterFrame (nextQ, r, code, msg);
             midi.push (msg, 2, ns);
@@ -213,21 +317,21 @@ void Engine::process (const float* const* in, int numIn, float* const* out, int 
     }
 
     // ---- salida LTC del generador ----
-    if (m == 1 && ltcOut.load())
+    if (isGen (m) && ltcOut.load())
     {
         const int oc = outChannel.load();
         if (oc < numOut && out[oc] != nullptr)
         {
-            const int rid = clockRunning ? clockRate : genRate.load();
-            if (clockRunning) encoder.render (out[oc], n, posAt ((double) S), rate, tc::rate (rid));
-            float pk = 0; for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (out[oc][i]));
+            float* o = out[oc] + off;
+            if (clockRunning) encoder.render (o, n, posAt ((double) S), rate, tc::rate (clockRate));
+            float pk = 0; for (int i = 0; i < n; ++i) pk = juce::jmax (pk, std::abs (o[i]));
             outLevel = juce::jmax (pk, outLevel.load() * 0.85f);
         }
     }
 
     // ---- estado para la interfaz ----
     if (clockRunning) { displayPos = posAt ((double) S); displayRate = clockRate; speed = rate / nominal; }
-    else if (m == 1) { displayPos = genPos; displayRate = genRate.load(); speed = 1.0; }
+    else if (isGen (m)) { displayPos = genPos; displayRate = m == 1 ? genRate.load() : active.rate; speed = 1.0; }
     else if (lastAbs != INT64_MIN) { displayPos = (double) (lastAbs - 1); }
     if (nErrs > 5)
     {

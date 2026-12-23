@@ -1,4 +1,4 @@
-// osc[AV]lab LTC — lector/generador LTC → MTC regenerado
+// Generador LTC — lector/generador LTC → MTC regenerado
 #include "MainComponent.h"
 
 class LtcApp : public juce::JUCEApplication
@@ -15,12 +15,12 @@ public:
 private:
     struct Window : juce::DocumentWindow
     {
-        Window() : DocumentWindow ("osc[AV]lab LTC", ltcapp::colours::bg, allButtons)
+        Window() : DocumentWindow ("Generador LTC", juce::Colour (0xff0d0d0c), allButtons)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (new ltcapp::MainComponent(), true);
             setResizable (true, false);
-            setResizeLimits (1100, 700, 3000, 2000);
+            setResizeLimits (1120, 720, 3000, 2000);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
         }
