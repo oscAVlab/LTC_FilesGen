@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
-set(LTC_VERSION 0.1.0)          # versión de paquete (macOS)
-set(LTC_VERSION_SHORT "0.1")    # versión osc[AV]lab (v0.1, v0.2, ...)
+set(LTC_VERSION 0.2.0)          # versión de paquete (macOS)
+set(LTC_VERSION_SHORT "0.2")    # versión osc[AV]lab (v0.1, v0.2, ...)
 project(OSCAVLAB_LTC VERSION ${LTC_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -23,20 +23,28 @@ endif()
 option(LTC_APP "Compilar la app" ON)
 if(LTC_APP)
     juce_add_gui_app(OscAVlabLTC
-        PRODUCT_NAME "osc[AV]lab LTC"
+        PRODUCT_NAME "Generador LTC"
         COMPANY_NAME "osc[AV]lab"
         BUNDLE_ID "com.oscavlab.ltc"
         VERSION ${LTC_VERSION}
         MICROPHONE_PERMISSION_ENABLED TRUE
-        MICROPHONE_PERMISSION_TEXT "osc[AV]lab LTC necesita la entrada de audio para leer el LTC.")
+        MICROPHONE_PERMISSION_TEXT "Generador LTC necesita la entrada de audio para leer el LTC.")
 
     juce_generate_juce_header(OscAVlabLTC)
-    juce_add_binary_data(LtcAssets SOURCES assets/logo-oscavlab.png)
+    juce_add_binary_data(LtcAssets SOURCES
+        assets/logotipo-claro.png
+        assets/logotipo-oscuro.png
+        assets/fonts/Roboto_400Regular.ttf
+        assets/fonts/Roboto_500Medium.ttf
+        assets/fonts/RobotoMono_400Regular.ttf)
 
     target_sources(OscAVlabLTC PRIVATE
         Source/Main.cpp
         Source/Engine.cpp
         Source/MidiOut.cpp
+        Source/SetList.cpp
+        Source/Widgets.cpp
+        Source/SetPage.cpp
         Source/MainComponent.cpp)
 
     target_compile_definitions(OscAVlabLTC PRIVATE
@@ -63,7 +71,7 @@ option(LTC_TESTS "Compilar pruebas del motor" OFF)
 if(LTC_TESTS)
     juce_add_console_app(LtcTests PRODUCT_NAME "LtcTests")
     juce_generate_juce_header(LtcTests)
-    target_sources(LtcTests PRIVATE tests/LtcTests.cpp Source/Engine.cpp Source/MidiOut.cpp)
+    target_sources(LtcTests PRIVATE tests/LtcTests.cpp Source/Engine.cpp Source/MidiOut.cpp Source/SetList.cpp)
     target_compile_definitions(LtcTests PRIVATE JUCE_USE_CURL=0 JUCE_WEB_BROWSER=0)
     target_link_libraries(LtcTests PRIVATE juce::juce_audio_utils juce::juce_audio_devices
         PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)

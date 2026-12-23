@@ -3,7 +3,9 @@
 #include <JuceHeader.h>
 #include "Ltc.h"
 #include "MidiOut.h"
+#include <array>
 #include <atomic>
+#include <vector>
 
 namespace ltcapp
 {
@@ -15,7 +17,17 @@ struct MidiSink
     virtual void newGeneration() = 0;
 };
 
-enum class State { Parado, Buscando, Lock, Freewheel, SinSenal, Play, Pausa, Relocate };
+enum class State { Parado, Buscando, Lock, Freewheel, SinSenal, Play, Pausa, Relocate, Fin };
+
+// Un tema del set list, ya convertido a frames
+struct Cue
+{
+    int uid = -1;
+    int rate = tc::R25;
+    int64_t start = 0;       // frame absoluto donde empieza
+    int64_t length = 0;      // frames que dura (0 = sin final)
+    bool chain = false;      // al terminar, lanza el siguiente de la lista
+};
 
 class Engine : public juce::AudioIODeviceCallback
 {
@@ -23,7 +35,7 @@ public:
     explicit Engine (MidiSink& sink) : midi (sink) {}
 
     // ---- parámetros (desde la interfaz) ----
-    std::atomic<int> mode { 0 };              // 0 = LTC por audio, 1 = generador
+    std::atomic<int> mode { 0 };              // 0 = LTC por audio, 1 = generador, 2 = set list
     std::atomic<int> inChannel { 0 };
     std::atomic<int> outChannel { 0 };
     std::atomic<bool> ltcOut { false };       // generador: sacar LTC por audio
@@ -39,6 +51,11 @@ public:
     void sendFullFrameNow() { cmdFF = true; }
     void setMode (int m) { mode = m; cmdReset = true; }
 
+    // ---- set list ----
+    static constexpr int maxCues = 256;
+    void setCues (const std::vector<Cue>& list);          // se puede llamar mientras suena
+    void launch (int uid);                                // salta a ese tema y arranca
+
     // ---- estado (para la interfaz) ----
     std::atomic<int> state { (int) State::Parado };
     std::atomic<double> displayPos { 0 };
@@ -48,6 +65,8 @@ public:
     std::atomic<int64_t> qfCount { 0 }, ffCount { 0 };
     std::atomic<bool> running { false }, haveLtc { false };
     std::atomic<double> compMs { 0 };
+    std::atomic<int> activeUid { -1 }, launchCount { 0 };  // tema en curso y nº de lanzamientos (también los encadenados)
+    std::atomic<double> cueStart { 0 }, cueEnd { -1 };     // frames; cueEnd < 0 = sin final
 
     // ---- núcleo (también usado por las pruebas) ----
     void prepare (double sampleRate, int blockSize, int latencySamples);
@@ -61,6 +80,13 @@ public:
     void audioDeviceStopped() override {}
 
 private:
+    static bool isGen (int m) { return m != 0; }
+    void handleCommands();
+    void slice (const float* const* in, int numIn, float* const* out, int numOut, int off, int n, uint64_t ns);
+    void startCue (const Cue& c);
+    bool finishCue();                 // false = la lista está ocupada, reintentar en el siguiente bloque
+    void refreshActiveCue();
+    double activeEnd() const { return active.length > 0 ? (double) (active.start + active.length) : -1.0; }
     void onLtcFrame (const tc::LtcFrame& fr);
     int detectRate() const;
     void hardLocate (double pos, double atSample, int rateId, State st);
@@ -92,6 +118,12 @@ private:
     // generador
     double genPos = 0;
 
+    // set list
+    juce::SpinLock cuesLock;
+    std::array<Cue, maxCues> cues; int numCues = 0; bool cuesChanged = false;     // protegidos por cuesLock
+    Cue active;
+
+    std::atomic<int> cmdLaunch { -1 };
     std::atomic<bool> cmdPlay { false }, cmdPause { false }, cmdStop { false }, cmdFF { false }, cmdReset { false };
 };
 } // namespace ltcapp

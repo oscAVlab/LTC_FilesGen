@@ -1,80 +1,21 @@
-// osc[AV]lab LTC — interfaz
+// Generador LTC — ventana, página LTC > MTC y Generador de Archivos
 #include "MainComponent.h"
 #include "BinaryData.h"
 
 namespace ltcapp
 {
 using namespace colours;
-static juce::String U (const char* s) { return juce::String::fromUTF8 (s); }
-static juce::Font mono (float size) { return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), size, juce::Font::plain)); }
-static juce::Font sans (float size, bool bold = false) { return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain)); }
-
-static void heading (juce::Graphics& g, juce::Rectangle<int> col, const juce::String& t)
-{
-    g.setColour (accent);
-    g.setFont (mono (12.0f));
-    g.drawText (t.toUpperCase(), col.removeFromTop (22), juce::Justification::centredLeft);
-    g.setColour (line);
-    g.fillRect (col.getX(), col.getY() + 2, col.getWidth(), 1);
-}
-static void caption (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& t)
-{
-    g.setColour (dim);
-    g.setFont (mono (10.5f));
-    g.drawText (t.toUpperCase(), r, juce::Justification::bottomLeft);
-}
-static void styleEditor (juce::TextEditor& e, const juce::String& v)
-{
-    e.setFont (mono (18.0f));
-    e.setInputRestrictions (4, "0123456789");
-    e.setJustification (juce::Justification::centred);
-    e.setText (v, false);
-    e.applyFontToAllText (mono (18.0f));
-    e.setColour (juce::TextEditor::backgroundColourId, bg);
-    e.setColour (juce::TextEditor::outlineColourId, line);
-    e.setColour (juce::TextEditor::focusedOutlineColourId, accent);
-    e.setColour (juce::TextEditor::textColourId, text);
-}
-static int intOf (const juce::TextEditor& e) { return e.getText().getIntValue(); }
-
-void Meter::paint (juce::Graphics& g)
-{
-    auto r = getLocalBounds().toFloat();
-    g.setColour (bg); g.fillRect (r);
-    g.setColour (line); g.drawRect (r, 1.0f);
-    const float db = level > 0 ? 20.0f * std::log10 (level) : -99.0f;
-    const float w = juce::jlimit (0.0f, 1.0f, (db + 60.0f) / 60.0f);
-    g.setColour (accent); g.fillRect (r.reduced (2).withWidth ((r.getWidth() - 4) * w));
-}
-
 // =====================================================================  LTC → MTC
-MtcPage::MtcPage (Engine& e, MidiOut& m, juce::AudioDeviceManager& d, juce::PropertiesFile& p)
-    : engine (e), midi (m), dm (d), props (p)
+MtcPage::MtcPage (Engine& e, juce::AudioDeviceManager& d, juce::PropertiesFile& p) : engine (e), dm (d), props (p)
 {
-    for (auto* b : { &modeLtc, &modeGen }) { b->setClickingTogglesState (false); addAndMakeVisible (b); }
+    for (auto* b : { &modeLtc, &modeGen }) addAndMakeVisible (b);
     modeLtc.onClick = [this] { setMode (0); };
     modeGen.onClick = [this] { setMode (1); };
-
-    addAndMakeVisible (audioBtn);
-    audioBtn.onClick = [this]
-    {
-        auto* sel = new juce::AudioDeviceSelectorComponent (dm, 1, 8, 0, 8, false, false, false, false);
-        sel->setSize (520, 420);
-        juce::DialogWindow::LaunchOptions o;
-        o.content.setOwned (sel);
-        o.dialogTitle = "Interfaz de audio";
-        o.dialogBackgroundColour = panel;
-        o.useNativeTitleBar = true;
-        o.resizable = false;
-        o.launchAsync();
-    };
     dm.addChangeListener (this);
 
-    for (auto* c : { &inCh, &outCh, &gRate, &dest, &mtcRate, &fw }) addAndMakeVisible (c);
-    addAndMakeVisible (inMeter); addAndMakeVisible (outMeter);
-
+    for (auto* c : { &inCh, &gRate, &mtcRate, &fw }) addAndMakeVisible (c);
+    addAndMakeVisible (inMeter);
     inCh.onChange = [this] { engine.inChannel = juce::jmax (0, inCh.getSelectedItemIndex()); save(); };
-    outCh.onChange = [this] { engine.outChannel = juce::jmax (0, outCh.getSelectedItemIndex()); save(); };
 
     for (int i = 0; i < tc::NumRates; ++i) gRate.addItem (tc::rate (i).label, i + 1);
     gRate.setSelectedId (props.getIntValue ("genRate", tc::R25) + 1, juce::dontSendNotification);
@@ -85,20 +26,11 @@ MtcPage::MtcPage (Engine& e, MidiOut& m, juce::AudioDeviceManager& d, juce::Prop
     styleEditor (gS, props.getValue ("gS", "0")); styleEditor (gF, props.getValue ("gF", "0"));
     for (auto* t : { &gH, &gM, &gS, &gF }) { addAndMakeVisible (t); t->onTextChange = [this] { applyGenStart(); }; }
 
-    for (auto* b : { &play, &pause, &stop, &ff, &refreshBtn }) addAndMakeVisible (b);
+    for (auto* b : { &play, &pause, &stop, &ff }) addAndMakeVisible (b);
     play.onClick = [this] { engine.play(); };
     pause.onClick = [this] { engine.pause(); };
     stop.onClick = [this] { engine.stop(); };
     ff.onClick = [this] { engine.sendFullFrameNow(); };
-    refreshBtn.onClick = [this] { refreshDestinations(); };
-
-    addAndMakeVisible (ltcOut);
-    ltcOut.setColour (juce::ToggleButton::tickColourId, accent);
-    ltcOut.setToggleState (props.getBoolValue ("ltcOut", false), juce::dontSendNotification);
-    engine.ltcOut = ltcOut.getToggleState();
-    ltcOut.onClick = [this] { engine.ltcOut = ltcOut.getToggleState(); save(); };
-
-    dest.onChange = [this] { midi.setDestination (dest.getText().upToFirstOccurrenceOf (" (virtual)", false, false)); save(); };
 
     mtcRate.addItem ("Auto (como el LTC)", 1);
     mtcRate.addItem ("24", 2); mtcRate.addItem ("25", 3); mtcRate.addItem ("29.97 Drop", 4); mtcRate.addItem ("30 (y 29.97 ND)", 5);
@@ -127,23 +59,25 @@ MtcPage::MtcPage (Engine& e, MidiOut& m, juce::AudioDeviceManager& d, juce::Prop
     offset.onValueChange = [this] { engine.userOffsetMs = (float) offset.getValue(); save(); };
     engine.userOffsetMs = (float) offset.getValue();
 
-    stats.setFont (mono (11.0f)); stats.setColour (juce::Label::textColourId, dim);
+    stats.setFont (sans (13.0f)); setTint (stats, Tint::Dim);
     addAndMakeVisible (stats);
 
-    guide.setFont (sans (14.0f));
-    guide.setColour (juce::Label::textColourId, paperSoft);
+    guide.setFont (sans (15.0f));
     guide.setJustificationType (juce::Justification::topLeft);
-    guide.setText (U ("1. Salida: «osc[AV]lab MTC (virtual)» si Live está en este Mac, o tu interfaz MIDI.\n\n"
+    guide.setText (U ("1. Puerto MTC: «osc[AV]lab MTC (virtual)» si Live está en este Mac, o tu interfaz MIDI.\n\n"
                       "2. En Live: Settings › Link, Tempo & MIDI, elige ese puerto y pon MIDI Sync Type = MIDI Timecode.\n\n"
                       "3. MIDI Timecode Rate: el que muestra arriba (o SMPTE All).\n\n"
                       "4. MIDI Timecode Offset: la hora del LTC que va en el compás 1 (ej. 01:00:00:00).\n\n"
                       "5. Activa EXT en la barra de control. Live sigue la posición; el tempo lo pones tú."), juce::dontSendNotification);
     addAndMakeVisible (guide);
+    setNote.setFont (sans (15.0f));
+    setNote.setJustificationType (juce::Justification::topLeft);
+    setNote.setText (U ("Ahora manda el Set list. Elige una fuente aquí para volver a ella."), juce::dontSendNotification);
+    addChildComponent (setNote);
 
     refreshChannels();
-    refreshDestinations();
     ready = true;
-    setMode (props.getIntValue ("mode", 0));
+    setMode (juce::jlimit (0, 1, props.getIntValue ("mode", 0)));
 }
 
 MtcPage::~MtcPage() { dm.removeChangeListener (this); }
@@ -151,11 +85,8 @@ MtcPage::~MtcPage() { dm.removeChangeListener (this); }
 void MtcPage::save()
 {
     if (! ready) return;
-    props.setValue ("mode", engine.mode.load());
+    if (engine.mode.load() != 2) props.setValue ("mode", engine.mode.load());
     props.setValue ("inCh", inCh.getSelectedItemIndex());
-    props.setValue ("outCh", outCh.getSelectedItemIndex());
-    props.setValue ("ltcOut", ltcOut.getToggleState());
-    props.setValue ("dest", dest.getText());
     props.setValue ("mtcRate", mtcRate.getSelectedId());
     props.setValue ("fw", fw.getSelectedId());
     props.setValue ("offset", offset.getValue());
@@ -167,17 +98,22 @@ void MtcPage::save()
 void MtcPage::setMode (int m)
 {
     engine.setMode (m);
-    modeLtc.setToggleState (m == 0, juce::dontSendNotification);
-    modeGen.setToggleState (m == 1, juce::dontSendNotification);
-    for (juce::Component* c : { (juce::Component*) &inCh, (juce::Component*) &inMeter, (juce::Component*) &audioBtn })
-        c->setVisible (true);
-    for (juce::Component* c : { (juce::Component*) &gH, (juce::Component*) &gM, (juce::Component*) &gS, (juce::Component*) &gF,
-                                (juce::Component*) &gRate, (juce::Component*) &play, (juce::Component*) &pause, (juce::Component*) &stop,
-                                (juce::Component*) &ltcOut, (juce::Component*) &outCh, (juce::Component*) &outMeter })
-        c->setVisible (m == 1);
-    inCh.setVisible (m == 0); inMeter.setVisible (m == 0);
     applyGenStart();
     save();
+    showMode();
+}
+
+void MtcPage::showMode()
+{
+    const int m = engine.mode.load();
+    shownMode = m;
+    modeLtc.setToggleState (m == 0, juce::dontSendNotification);
+    modeGen.setToggleState (m == 1, juce::dontSendNotification);
+    for (juce::Component* c : { (juce::Component*) &gH, (juce::Component*) &gM, (juce::Component*) &gS, (juce::Component*) &gF,
+                                (juce::Component*) &gRate, (juce::Component*) &play, (juce::Component*) &pause, (juce::Component*) &stop })
+        c->setVisible (m == 1);
+    inCh.setVisible (m == 0); inMeter.setVisible (m == 0);
+    setNote.setVisible (m == 2);
     resized(); repaint();
 }
 
@@ -194,161 +130,63 @@ void MtcPage::applyGenStart()
 
 void MtcPage::refreshChannels()
 {
-    auto* dev = dm.getCurrentAudioDevice();
-    auto fill = [] (juce::ComboBox& c, const juce::StringArray& names, const juce::BigInteger& active, int sel)
-    {
-        c.clear (juce::dontSendNotification);
-        int id = 1;
-        for (int i = 0; i < names.size(); ++i)
-            if (active[i]) c.addItem (juce::String (i + 1) + "  " + names[i], id++);
-        if (c.getNumItems() == 0) c.addItem ("(sin canales)", 1);
-        c.setSelectedItemIndex (juce::jlimit (0, c.getNumItems() - 1, sel), juce::dontSendNotification);
-    };
-    if (dev != nullptr)
-    {
-        fill (inCh, dev->getInputChannelNames(), dev->getActiveInputChannels(), props.getIntValue ("inCh", 0));
-        fill (outCh, dev->getOutputChannelNames(), dev->getActiveOutputChannels(), props.getIntValue ("outCh", 0));
-    }
-    else { fill (inCh, {}, {}, 0); fill (outCh, {}, {}, 0); }
+    if (auto* dev = dm.getCurrentAudioDevice()) OutputBar::fillChannels (inCh, dev->getInputChannelNames(), dev->getActiveInputChannels(), props.getIntValue ("inCh", 0));
+    else OutputBar::fillChannels (inCh, {}, {}, 0);
     engine.inChannel = juce::jmax (0, inCh.getSelectedItemIndex());
-    engine.outChannel = juce::jmax (0, outCh.getSelectedItemIndex());
-    if (auto* xml = dm.createStateXml().release()) { props.setValue ("audio", xml); delete xml; }
-}
-
-void MtcPage::refreshDestinations()
-{
-    const auto saved = props.getValue ("dest");
-    dest.clear (juce::dontSendNotification);
-    auto names = midi.getDestinations();
-    for (int i = 0; i < names.size(); ++i) dest.addItem (names[i], i + 1);
-    int idx = names.indexOf (saved);
-    dest.setSelectedItemIndex (juce::jmax (0, idx), juce::dontSendNotification);
-    midi.setDestination (dest.getText().upToFirstOccurrenceOf (" (virtual)", false, false));
 }
 
 void MtcPage::refresh()
 {
-    const int rid = engine.displayRate.load();
-    const auto& r = tc::rate (rid);
-    const int m = engine.mode.load();
-    const bool any = engine.running.load() || m == 1 || engine.haveLtc.load();
-    tcText = any ? juce::String (tc::format (tc::absToLabel ((int64_t) std::floor (engine.displayPos.load()), r), r.df)) : "00:00:00:00";
-
-    static const char* names[] = { "PARADO", "BUSCANDO LTC", "LOCK", "FREEWHEEL", "", "PLAY", "PAUSA", "RELOCATE" };
-    const auto st = (State) engine.state.load();
-    stateText = st == State::SinSenal ? U ("SIN SEÑAL") : juce::String (names[(int) st]);
-    stateOk = st == State::Lock || st == State::Play || st == State::Relocate;
-
-    if (engine.running.load())
-    {
-        const int sel = engine.mtcRate.load();
-        static const char* codes[] = { "24", "25", "29.97 DF", "30" };
-        rateText = juce::String (r.label) + U (" fps  →  MTC ") + codes[tc::rate (sel >= 0 ? sel : rid).mtcCode];
-        infoText = m == 0 ? (U ("jitter LTC ") + juce::String (engine.jitterMs.load(), 2) + U (" ms   ·   velocidad ")
-                             + juce::String (engine.speed.load() * 100.0, 2) + "%   ·   latencia compensada "
-                             + juce::String (engine.compMs.load(), 1) + " ms")
-                          : juce::String();
-    }
-    else { rateText = m == 1 ? juce::String (r.label) + " fps" : juce::String(); infoText = {}; }
-
-    stats.setText ("QF enviados: " + juce::String (engine.qfCount.load()) + U ("   ·   Full Frames: ") + juce::String (engine.ffCount.load()),
-                   juce::dontSendNotification);
+    if (engine.mode.load() != shownMode) showMode();
+    stats.setText ("Quarter Frames: " + juce::String (engine.qfCount.load()) + "     Full Frames: " + juce::String (engine.ffCount.load()), juce::dontSendNotification);
     inMeter.setLevel (engine.inLevel.load());
-    outMeter.setLevel (engine.outLevel.load());
-    repaint (tcArea);
 }
 
 void MtcPage::paint (juce::Graphics& g)
 {
-    // display de timecode
-    auto r = tcArea;
-    g.setColour (text);
-    g.setFont (mono ((float) juce::jmin (84, r.getHeight() - 20)));
-    g.drawText (tcText, r.removeFromLeft (r.getWidth() * 2 / 3), juce::Justification::centredLeft);
-    auto s = r.reduced (0, 10);
-    auto pill = s.removeFromTop (34).removeFromRight (190);
-    g.setColour (stateOk ? accent : line);
-    g.drawRect (pill, 1);
-    g.setColour (stateOk ? accent : dim);
-    g.setFont (mono (13.0f));
-    g.drawText (stateText, pill, juce::Justification::centred);
-    g.setColour (dim);
-    g.setFont (mono (12.0f));
-    g.drawText (rateText, s.removeFromTop (28), juce::Justification::centredRight);
-    g.drawFittedText (infoText, s.removeFromTop (34), juce::Justification::centredRight, 2);
-    g.setColour (line);
-    g.fillRect (tcArea.getX(), tcArea.getBottom(), tcArea.getWidth(), 1);
-
     heading (g, colSrc, "Fuente");
-    heading (g, colOut, "Salida MTC");
+    heading (g, colOut, "Ajustes MTC");
     heading (g, colGuide, "Ableton Live");
-
-    // rótulos
-    auto cap = [&] (juce::Component& c, const juce::String& t) { if (c.isVisible()) caption (g, c.getBounds().translated (0, -22).withHeight (20).withWidth (juce::jmax (c.getWidth(), 340)), t); };
-    cap (audioBtn, "Entrada");
-    cap (inCh, "Canal LTC");
-    cap (gH, "Inicio  (hh  mm  ss  ff)");
-    cap (gRate, "Frame rate");
-    cap (outCh, "Canal de salida LTC");
-    cap (dest, "Puerto MIDI");
-    cap (mtcRate, "Rate MTC");
-    cap (fw, "Freewheel");
-    cap (offset, U ("COMPENSACIÓN EXTRA"));
+    captionAbove (g, inCh, "Canal LTC");
+    captionAbove (g, gH, "Inicio  H : M : S : F");
+    captionAbove (g, gRate, "Frame rate");
+    captionAbove (g, mtcRate, "Rate MTC");
+    captionAbove (g, fw, "Freewheel");
+    captionAbove (g, offset, U ("Compensación extra"));
 }
 
 void MtcPage::resized()
 {
-    auto r = getLocalBounds();
-    tcArea = r.removeFromTop (120);
-    r.removeFromTop (22);
-    const int gap = 36;
+    auto r = getLocalBounds().withTrimmedTop (22);
+    const int gap = 36, H = 34;
     const int w = (r.getWidth() - 2 * gap) / 3;
     colSrc = r.removeFromLeft (w); r.removeFromLeft (gap);
     colOut = r.removeFromLeft (w); r.removeFromLeft (gap);
     colGuide = r;
 
-    const int H = 34;
     auto c = colSrc.withTrimmedTop (36);
     auto seg = c.removeFromTop (H);
     modeLtc.setBounds (seg.removeFromLeft (seg.getWidth() / 2));
     modeGen.setBounds (seg);
-    c.removeFromTop (26);
-    audioBtn.setBounds (c.removeFromTop (H));
-    c.removeFromTop (26);
-    if (engine.mode.load() == 0)
-    {
-        auto row = c.removeFromTop (H);
-        inCh.setBounds (row.removeFromLeft (row.getWidth() / 2 - 6));
-        row.removeFromLeft (12);
-        inMeter.setBounds (row.withSizeKeepingCentre (row.getWidth(), 12));
-    }
-    else
-    {
-        auto row = c.removeFromTop (44);
-        const int fw4 = (row.getWidth() - 3 * 8) / 4;
-        for (auto* t : { &gH, &gM, &gS, &gF }) { t->setBounds (row.removeFromLeft (fw4)); row.removeFromLeft (8); }
-        c.removeFromTop (26);
-        gRate.setBounds (c.removeFromTop (H));
-        c.removeFromTop (8);
-        auto b = c.removeFromTop (H);
-        const int bw = (b.getWidth() - 16) / 3;
-        play.setBounds (b.removeFromLeft (bw)); b.removeFromLeft (8);
-        pause.setBounds (b.removeFromLeft (bw)); b.removeFromLeft (8);
-        stop.setBounds (b);
-        c.removeFromTop (8);
-        ltcOut.setBounds (c.removeFromTop (28));
-        c.removeFromTop (24);
-        auto row2 = c.removeFromTop (H);
-        outCh.setBounds (row2.removeFromLeft (row2.getWidth() / 2 - 6));
-        row2.removeFromLeft (12);
-        outMeter.setBounds (row2.withSizeKeepingCentre (row2.getWidth(), 12));
-    }
+    c.removeFromTop (30);
+    setNote.setBounds (c.withHeight (60).translated (-5, -14));
+    auto in = c.withHeight (H);
+    inCh.setBounds (in.removeFromLeft (in.getWidth() / 2 - 6)); in.removeFromLeft (12);
+    inMeter.setBounds (in.withSizeKeepingCentre (in.getWidth(), 12));
 
-    auto o = colOut.withTrimmedTop (36 + 30);
-    auto drow = o.removeFromTop (H);
-    refreshBtn.setBounds (drow.removeFromRight (110)); drow.removeFromRight (8);
-    dest.setBounds (drow);
-    o.removeFromTop (30);
+    auto row = c.removeFromTop (44);
+    const int fw4 = (row.getWidth() - 3 * 8) / 4;
+    for (auto* t : { &gH, &gM, &gS, &gF }) { t->setBounds (row.removeFromLeft (fw4)); row.removeFromLeft (8); }
+    c.removeFromTop (28);
+    gRate.setBounds (c.removeFromTop (H));
+    c.removeFromTop (12);
+    auto b = c.removeFromTop (H);
+    const int bw = (b.getWidth() - 16) / 3;
+    play.setBounds (b.removeFromLeft (bw)); b.removeFromLeft (8);
+    pause.setBounds (b.removeFromLeft (bw)); b.removeFromLeft (8);
+    stop.setBounds (b);
+
+    auto o = colOut.withTrimmedTop (36 + 24);
     auto rr = o.removeFromTop (H);
     mtcRate.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 6)); rr.removeFromLeft (12);
     fw.setBounds (rr);
@@ -357,9 +195,9 @@ void MtcPage::resized()
     o.removeFromTop (16);
     ff.setBounds (o.removeFromTop (H));
     o.removeFromTop (12);
-    stats.setBounds (o.removeFromTop (24));
+    stats.setBounds (o.removeFromTop (24).translated (-5, 0));
 
-    guide.setBounds (colGuide.withTrimmedTop (34));
+    guide.setBounds (colGuide.withTrimmedTop (34).translated (-5, 0));
 }
 
 // =====================================================================  Generar archivos
@@ -377,9 +215,9 @@ FilesPage::FilesPage (juce::PropertiesFile& p) : juce::Thread ("LTC files"), pro
     for (auto* c : { &fps, &sync, &bits, &srate }) addAndMakeVisible (c);
     addAndMakeVisible (gen);
     gen.setColour (juce::TextButton::buttonColourId, accent);
-    gen.setColour (juce::TextButton::textColourOffId, bg);
+    gen.setColour (juce::TextButton::textColourOffId, ink);
     gen.onClick = [this] { start(); };
-    status.setFont (mono (12.0f)); status.setColour (juce::Label::textColourId, dim);
+    status.setFont (sans (13.0f)); setTint (status, Tint::Dim);
     addAndMakeVisible (status);
 }
 
@@ -471,18 +309,17 @@ void FilesPage::paint (juce::Graphics& g)
 {
     heading (g, c1, "Tiempo");
     heading (g, c2, "Formato");
-    heading (g, c3, "Multi-Export");
-    auto cap = [&] (juce::Component& c, const juce::String& t) { caption (g, c.getBounds().translated (0, -22).withHeight (20).withWidth (juce::jmax (c.getWidth(), 340)), t); };
-    cap (offH, "Offset inicial  (hh  mm  ss  ff)");
-    cap (durH, U ("DURACIÓN POR ARCHIVO  (HH  MM  SS)"));
-    cap (fps, "FPS"); cap (sync, "Modo sync"); cap (bits, "Bit depth"); cap (srate, "Sample rate");
-    cap (numFiles, U ("Nº ARCHIVOS")); cap (intH, "Intervalo  (hh  mm)");
+    heading (g, c3, "Varios archivos");
+    captionAbove (g, offH, "Offset inicial  H : M : S : F");
+    captionAbove (g, durH, U ("Duración por archivo  H : M : S"));
+    captionAbove (g, fps, "FPS"); captionAbove (g, sync, "Modo sync"); captionAbove (g, bits, "Bit depth"); captionAbove (g, srate, "Sample rate");
+    captionAbove (g, numFiles, U ("Número de archivos")); captionAbove (g, intH, "Intervalo  H : M");
 }
 
 void FilesPage::resized()
 {
     auto r = getLocalBounds().withTrimmedTop (20);
-    auto bottom = r.removeFromBottom (60);
+    auto bottom = r.withTrimmedTop (250).withHeight (60);
     const int gap = 36, w = (r.getWidth() - 2 * gap) / 3;
     c1 = r.removeFromLeft (w); r.removeFromLeft (gap);
     c2 = r.removeFromLeft (w); r.removeFromLeft (gap);
@@ -503,7 +340,6 @@ void FilesPage::resized()
     auto c = c3.withTrimmedTop (36 + 30);
     auto rr = c.removeFromTop (44);
     numFiles.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 6)); rr.removeFromLeft (12);
-    row4 (rr, {});
     intH.setBounds (rr.removeFromLeft (rr.getWidth() / 2 - 4)); rr.removeFromLeft (8);
     intM.setBounds (rr);
     gen.setBounds (bottom.removeFromRight (320).withSizeKeepingCentre (320, 50));
@@ -513,6 +349,9 @@ void FilesPage::resized()
 // =====================================================================  Ventana
 juce::PropertiesFile& MainComponent::initProps()
 {
+    // antes que las páginas: así miden y guardan en caché las fuentes de la marca, no las del sistema
+    juce::LookAndFeel::setDefaultLookAndFeel (&look);
+    juce::Typeface::clearTypefaceCache();
     juce::PropertiesFile::Options o;
     o.applicationName = "osc[AV]lab LTC";
     o.filenameSuffix = ".settings";
@@ -525,19 +364,30 @@ juce::PropertiesFile& MainComponent::initProps()
     return *p;
 }
 
-MainComponent::MainComponent() : mtc (engine, midiOut, dm, initProps()), files (*appProps.getUserSettings())
+static juce::File workingFile (juce::ApplicationProperties& p) { return p.getUserSettings()->getFile().getSiblingFile ("Set actual.oscpreset"); }
+
+MainComponent::MainComponent()
+    : mtc (engine, dm, initProps()), files (*appProps.getUserSettings()), set (engine, PresetLibrary::defaultFolder(), workingFile (appProps)),
+      outputs (engine, midiOut, dm, *appProps.getUserSettings())
 {
-    juce::LookAndFeel::setDefaultLookAndFeel (&look);
-    logo = juce::ImageCache::getFromMemory (BinaryData::logooscavlab_png, BinaryData::logooscavlab_pngSize);
-    for (auto* t : { &tabMtc, &tabFiles }) { addAndMakeVisible (t); t->setClickingTogglesState (false); }
-    tabMtc.onClick = [this] { showPage (0); };
-    tabFiles.onClick = [this] { showPage (1); };
-    addChildComponent (mtc);
-    addChildComponent (files);
+    logoLight = juce::ImageCache::getFromMemory (BinaryData::logotipoclaro_png, BinaryData::logotipoclaro_pngSize);
+    logoDark = juce::ImageCache::getFromMemory (BinaryData::logotipooscuro_png, BinaryData::logotipooscuro_pngSize);
+    setWantsKeyboardFocus (true);
+    for (int i = 0; i < 3; ++i)
+    {
+        addAndMakeVisible (tabs[i]);
+        tabs[i].setWantsKeyboardFocus (false);
+        tabs[i].onClick = [this, i] { showPage (i); };
+    }
+    addAndMakeVisible (theme);
+    theme.setWantsKeyboardFocus (false);
+    theme.onClick = [this] { setDark (! dark); };
+    for (juce::Component* c : { (juce::Component*) &mtc, (juce::Component*) &files, (juce::Component*) &set, (juce::Component*) &clock, (juce::Component*) &outputs })
+        addChildComponent (c);
     dm.addAudioCallback (&engine);
-    mtc.refreshChannels();
-    showPage (juce::SystemStats::getEnvironmentVariable ("LTC_PAGE", "0").getIntValue());
-    setSize (1240, 760);
+    setSize (1240, 780);
+    setDark (true);                      // herramienta de directo: siempre arranca en dark
+    showPage (appProps.getUserSettings()->getIntValue ("page", 0));
     startTimerHz (30);
 }
 
@@ -550,51 +400,90 @@ MainComponent::~MainComponent()
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
 }
 
+void MainComponent::timerCallback()
+{
+    mtc.refresh(); set.refresh(); outputs.refresh();
+    clock.setSongName (engine.mode.load() == 2 ? set.activeSongName() : juce::String());
+    clock.refresh();
+}
+
 void MainComponent::showPage (int p)
 {
-    mtc.setVisible (p == 0); files.setVisible (p == 1);
-    tabMtc.setToggleState (p == 0, juce::dontSendNotification);
-    tabFiles.setToggleState (p == 1, juce::dontSendNotification);
+    page = juce::jlimit (0, 2, p);
+    mtc.setVisible (page == 0); files.setVisible (page == 1); set.setVisible (page == 2);
+    clock.setVisible (page != 1); outputs.setVisible (page != 1);
+    for (int i = 0; i < 3; ++i) tabs[i].setToggleState (i == page, juce::dontSendNotification);
+    appProps.getUserSettings()->setValue ("page", page);
+    if (isShowing()) grabKeyboardFocus();
+}
+
+void MainComponent::setDark (bool d)
+{
+    look.applyTheme (d);
+    theme.setButtonText (d ? "PAPER" : "DARK");
+    sendLookAndFeelChange();
+    restyleTree (*this);
+    if (auto* w = findParentComponentOfClass<juce::ResizableWindow>()) w->setBackgroundColour (bg);
+    repaint();
+}
+
+bool MainComponent::keyPressed (const juce::KeyPress& k) { return page == 2 && set.handleKey (k); }
+
+// Marca osc[AV]lab: geometría medida en el archivo oficial (676 x 450, trazo 45)
+static void drawMark (juce::Graphics& g, juce::Rectangle<float> r)
+{
+    juce::Path brackets, wave;
+    brackets.addPath (juce::Drawable::parseSVGPath ("M104 0H0V450H104V405H45V45H104ZM572 0H676V450H572V405H631V45H572Z"));
+    juce::Path w = juce::Drawable::parseSVGPath ("M122 243.4L236.6 80.6L439.5 369.5L553.4 206.8");
+    juce::PathStrokeType (45.0f, juce::PathStrokeType::mitered, juce::PathStrokeType::butt).createStrokedPath (wave, w);
+    const auto t = juce::AffineTransform::scale (r.getWidth() / 676.0f).translated (r.getX(), r.getY());
+    g.setColour (text);   g.fillPath (brackets, t);
+    g.setColour (accent); g.fillPath (wave, t);
 }
 
 void MainComponent::paint (juce::Graphics& g)
 {
-    g.fillAll (bg);
-    auto card = getLocalBounds().reduced (24);
-    g.setColour (panel);
-    g.fillRect (card);
-    g.setColour (accent);
-    g.fillRect (card.removeFromTop (2));
-    auto head = getLocalBounds().reduced (24).reduced (40, 0).withTrimmedTop (22).removeFromTop (60);
+    g.fillAll (panel);
+    auto r = getLocalBounds().reduced (32, 0);
+    auto head = r.removeFromTop (64);
+    drawMark (g, juce::Rectangle<float> (30.0f, 20.0f).withCentre ({ (float) head.getX() + 15.0f, (float) head.getCentreY() }));
+    head.removeFromLeft (30 + 16);
+    g.setColour (text);
+    const auto f = sans (22.0f, true);
+    g.setFont (f);
+    g.drawText ("Generador LTC", head, juce::Justification::centredLeft);
+    g.setColour (line);
+    g.fillRect (0, 64, getWidth(), 1);
+
+    // pie: versión y logotipo completo, pequeño, abajo a la derecha
+    auto foot = r.removeFromBottom (36);
+    const auto& logo = dark ? logoDark : logoLight;
     if (logo.isValid())
     {
-        const float h = 46.0f, w = h * (float) logo.getWidth() / (float) logo.getHeight();
-        g.setOpacity (0.9f);
-        g.drawImage (logo, juce::Rectangle<float> ((float) head.getX(), (float) head.getCentreY() - h / 2, w, h), juce::RectanglePlacement::stretchToFit);
+        const float w = 68.0f, h = w * (float) logo.getHeight() / (float) logo.getWidth();
+        g.setImageResamplingQuality (juce::Graphics::highResamplingQuality);
         g.setOpacity (1.0f);
-        head.removeFromLeft ((int) w + 24);
+        g.drawImage (logo, juce::Rectangle<float> ((float) foot.getRight() - w, (float) foot.getCentreY() - h / 2, w, h));
     }
-    g.setColour (accent);
-    g.setFont (mono (14.0f));
-    g.drawText (U ("LTC → MTC      v") + OSCAVLAB_VERSION, head, juce::Justification::centredLeft);
-    g.setColour (line);
-    auto hl = getLocalBounds().reduced (24).reduced (40, 0);
-    g.fillRect (hl.getX(), hl.getY() + 96, hl.getWidth(), 1);
-    // firma
-    g.setColour (dim.withAlpha (0.6f));
-    g.setFont (sans (13.0f));
-    g.drawText (U ("ž"), getLocalBounds().removeFromTop (24), juce::Justification::centred);
+    g.setColour (dim);
+    g.setFont (sans (12.5f));
+    g.drawText (juce::String ("v") + OSCAVLAB_VERSION, foot, juce::Justification::centredLeft);
 }
 
 void MainComponent::resized()
 {
-    auto r = getLocalBounds().reduced (24).reduced (40, 0);
-    auto head = r.withTrimmedTop (22).removeFromTop (60);
-    auto tabs = head.removeFromRight (360).withSizeKeepingCentre (360, 34);
-    tabMtc.setBounds (tabs.removeFromLeft (180));
-    tabFiles.setBounds (tabs);
-    auto body = r.withTrimmedTop (96 + 24).withTrimmedBottom (24);
-    mtc.setBounds (body);
-    files.setBounds (body);
+    auto r = getLocalBounds().reduced (32, 0);
+    auto head = r.removeFromTop (64);
+    theme.setBounds (head.removeFromRight (80).withSizeKeepingCentre (80, 32));
+    head.removeFromRight (20);
+    auto t = head.removeFromRight (450).withSizeKeepingCentre (450, 32);
+    for (int i = 0; i < 3; ++i) { tabs[i].setBounds (t.removeFromLeft (150)); }
+    r.removeFromTop (1);
+    r.removeFromBottom (36);
+    files.setBounds (r);
+    clock.setBounds (r.removeFromTop (124));
+    outputs.setBounds (r.removeFromBottom (74));
+    mtc.setBounds (r);
+    set.setBounds (r);
 }
 } // namespace ltcapp

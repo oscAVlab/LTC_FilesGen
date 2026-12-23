@@ -1,8 +1,9 @@
-// osc[AV]lab LTC — ventana principal
+// Generador LTC — ventana principal
 #pragma once
 #include <JuceHeader.h>
 #include "Engine.h"
-#include "Look.h"
+#include "SetPage.h"
+#include "Widgets.h"
 
 namespace ltcapp
 {
@@ -14,46 +15,36 @@ struct MidiOutSink : MidiSink
     MidiOut& out;
 };
 
-class Meter : public juce::Component
-{
-public:
-    void setLevel (float l) { if (std::abs (l - level) > 0.001f) { level = l; repaint(); } }
-    void paint (juce::Graphics&) override;
-private:
-    float level = 0;
-};
-
 class MtcPage : public juce::Component, private juce::ChangeListener
 {
 public:
-    MtcPage (Engine&, MidiOut&, juce::AudioDeviceManager&, juce::PropertiesFile&);
+    MtcPage (Engine&, juce::AudioDeviceManager&, juce::PropertiesFile&);
     ~MtcPage() override;
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();                      // llamado por el timer de la ventana
     void refreshChannels();
-    void refreshDestinations();
 
 private:
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refreshChannels(); }
     void setMode (int m);
+    void showMode();
     void applyGenStart();
     void save();
 
-    Engine& engine; MidiOut& midi; juce::AudioDeviceManager& dm; juce::PropertiesFile& props;
+    Engine& engine; juce::AudioDeviceManager& dm; juce::PropertiesFile& props;
 
-    juce::TextButton modeLtc { "LTC POR AUDIO" }, modeGen { "GENERADOR" }, audioBtn { "INTERFAZ DE AUDIO..." };
-    juce::ComboBox inCh, outCh, gRate, dest, mtcRate, fw;
-    Meter inMeter, outMeter;
+    juce::TextButton modeLtc { "LTC POR AUDIO" }, modeGen { "GENERADOR" };
+    juce::ComboBox inCh, gRate, mtcRate, fw;
+    Meter inMeter;
     juce::TextEditor gH, gM, gS, gF;
-    juce::TextButton play { "PLAY" }, pause { "PAUSA" }, stop { "STOP" }, ff { "ENVIAR FULL FRAME" }, refreshBtn { "ACTUALIZAR" };
-    juce::ToggleButton ltcOut { "Sacar LTC por audio" };
+    juce::TextButton play { "PLAY" }, pause { "PAUSA" }, stop { "STOP" }, ff { "ENVIAR FULL FRAME" };
     juce::Slider offset;
-    juce::Label stats, guide;
+    juce::Label stats, guide, setNote;
 
-    juce::Rectangle<int> tcArea, colSrc, colOut, colGuide;
-    juce::String tcText = "00:00:00:00", stateText = "PARADO", rateText, infoText;
-    bool stateOk = false, ready = false;
+    juce::Rectangle<int> colSrc, colOut, colGuide;
+    int shownMode = -1;
+    bool ready = false;
 };
 
 class FilesPage : public juce::Component, private juce::Thread
@@ -84,10 +75,13 @@ public:
     ~MainComponent() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    bool keyPressed (const juce::KeyPress&) override;
+    void showPage (int p);               // 0 LTC > MTC, 1 Generador de Archivos, 2 Set list
+    void setDark (bool);
+    Engine& getEngine() { return engine; }
 
 private:
-    void timerCallback() override { mtc.refresh(); }
-    void showPage (int p);
+    void timerCallback() override;
     juce::PropertiesFile& initProps();
 
     Look look;
@@ -98,7 +92,13 @@ private:
     Engine engine { sink };
     MtcPage mtc;
     FilesPage files;
-    juce::TextButton tabMtc { juce::String::fromUTF8 ("LTC → MTC") }, tabFiles { "GENERAR ARCHIVOS" };
-    juce::Image logo;
+    SetPage set;
+    ClockView clock { engine };
+    OutputBar outputs;
+    juce::TextButton tabs[3] { juce::TextButton ("LTC > MTC"), juce::TextButton ("Generador de Archivos"), juce::TextButton ("Set list") };
+    juce::TextButton theme;
+    juce::TooltipWindow tips { this };
+    juce::Image logoLight, logoDark;
+    int page = 0;
 };
 } // namespace ltcapp

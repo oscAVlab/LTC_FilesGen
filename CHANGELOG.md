@@ -1,5 +1,11 @@
 # Cambios
 
+## 2026-12-23
+- **App Mac v0.2**: pasa a llamarse **Generador LTC**. Tres partes: LTC > MTC, Generador de Archivos y **Set list** (nuevo), con temas de inicio H:M:S:F, lanzamiento, encadenado y presets `.oscpreset`.
+- Marca: sólo la marca arriba, logotipo completo pequeño abajo a la derecha, modos paper y dark, Roboto incluida.
+- Las salidas (audio, puerto MTC, LTC por audio) pasan a una barra común.
+- Fix: una división por cero al colocar la página de archivos, que cerraría la app en Macs Intel.
+
 ## 2026-11-17
 - **Web**: manual de marca osc[AV]lab V_2026 (logo oficial, paleta ink/paper/turquesa, Roboto + Roboto Mono). PR #1.
 - **Web**: layout horizontal en desktop (3 columnas), 2 en tablet, apilado en móvil. PR #2.

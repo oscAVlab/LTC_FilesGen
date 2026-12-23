@@ -1,6 +1,7 @@
 // osc[AV]lab LTC — pruebas del motor (sin interfaz de audio)
 #include <JuceHeader.h>
 #include "../Source/Engine.h"
+#include "../Source/SetList.h"
 #include <cstdio>
 #include <vector>
 
@@ -147,6 +148,132 @@ static void testGenerator()
     CHECK (! fr.empty() && fr.front().label.m == 9 && fr.back().label.m == 10, "cruza el minuto 10 en DF");
 }
 
+// ---------------------------------------------------------------- set list
+struct SetRun
+{
+    Capture cap; Engine e { cap };
+    std::vector<float> audio;
+    double sr = 48000; int B = 512; int64_t pos = 0;
+    static constexpr uint64_t base = 1000000000ull;
+    SetRun() { e.prepare (sr, B, 0); e.ltcOut = true; e.outChannel = 0; }
+    void run (double secs)
+    {
+        for (const auto end = pos + (int64_t) (secs * sr); pos < end; pos += B)
+        {
+            std::vector<float> o ((size_t) B); float* out[1] = { o.data() };
+            e.process (nullptr, 0, out, 1, B, base + (uint64_t) ((double) pos / sr * 1e9));
+            audio.insert (audio.end(), o.begin(), o.end());
+        }
+    }
+    std::vector<tc::LtcFrame> decode()
+    {
+        tc::LtcDecoder d; d.prepare (sr);
+        std::vector<tc::LtcFrame> fr;
+        d.process (audio.data(), (int) audio.size(), 0, [&] (const tc::LtcFrame& f) { fr.push_back (f); });
+        return fr;
+    }
+};
+
+static void testSetList (int rid)
+{
+    const auto& r = tc::rate (rid);
+    SetList set; set.rate = rid;
+    auto add = [&set, rid] (tc::Label l, int secs, bool chain) { auto s = Song::create(); s.start = validLabel (l, rid); s.seconds = secs; s.chain = chain; set.songs.push_back (s); return s.uid; };
+    const int a = add ({ 1, 0, 0, 0 }, 2, true), b = add ({ 5, 30, 10, 12 }, 2, false), c = add ({ 23, 59, 59, 0 }, 0, false);
+
+    SetRun t; t.e.setCues (set.cues());
+    t.e.launch (a);
+    t.run (3.0);
+    CHECK (t.e.activeUid.load() == b && t.e.launchCount.load() == 2, "encadena el segundo tema");
+    t.run (2.0);
+    CHECK (! t.e.running.load() && t.e.state.load() == (int) State::Fin, "para al final del segundo");
+    const auto fr = t.decode();
+    // el primer LTC del segundo tema debe caer exactamente donde termina el primero
+    const double len = std::llround (2 * r.real) / r.real * t.sr;
+    int nA = 0, nB = 0, other = 0; double firstB = -1;
+    for (auto& f : fr)
+    {
+        if (f.label.h == 1) ++nA;
+        else if (f.label.h == 5) { if (nB++ == 0) firstB = f.endSample - t.sr / r.real * (double) (tc::labelToAbs (f.label, r) - tc::labelToAbs (set.songs[1].start, r) + 1); }
+        else ++other;
+    }
+    uint64_t lastNs = 0; for (auto& m : t.cap.msgs) if (m.d[0] == 0xF1) lastNs = m.ns;
+    const double lastQf = (double) (lastNs - SetRun::base) / 1e9, end = 2 * len / t.sr;
+    std::printf ("[set list %-8s] LTC tema 1: %d, tema 2: %d, otros %d; cambio en %.1f (esperado %.1f) muestras; último QF %.4f s, final %.4f s\n",
+                 r.label, nA, nB, other, firstB, len, lastQf, end);
+    CHECK (other == 0, "sin frames ajenos");
+    CHECK (nA >= (int) (2 * r.real) - 2 && nB >= (int) (2 * r.real) - 2, "frames de los dos temas");
+    CHECK (std::abs (firstB - len) < 4.0, "cambio de tema en su muestra");
+    CHECK (lastQf < end && lastQf > end - 0.05, "ningún QF tras el final");
+
+    // lanzar encima, cruzar medianoche, pausa, seguir y stop
+    t.e.launch (c); t.run (2.0);
+    auto l = tc::absToLabel ((int64_t) t.e.displayPos.load(), r);
+    CHECK (t.e.running.load() && l.h == 0, "cruza la medianoche");
+    t.e.launch (a); t.run (0.5);
+    CHECK (t.e.activeUid.load() == a, "relanza con otro sonando");
+    t.e.pause(); t.run (0.2); const double p0 = t.e.displayPos.load(); t.run (0.3);
+    CHECK (t.e.displayPos.load() == p0 && t.e.state.load() == (int) State::Pausa, "pausa");
+    t.e.play(); t.run (0.2);
+    CHECK (t.e.running.load() && t.e.displayPos.load() > p0 && t.e.displayPos.load() < p0 + 0.3 * r.real, "sigue donde estaba");
+    // alargar el tema que suena y quitarlo de la lista
+    set.songs[0].seconds = 4; set.songs[0].chain = false; t.e.setCues (set.cues()); t.run (2.0);
+    CHECK (t.e.running.load() && t.e.activeUid.load() == a, "cambio de duración en marcha");
+    t.e.setCues ({}); t.run (3.0);
+    CHECK (! t.e.running.load(), "tema borrado: para al final");
+    t.e.setCues (set.cues()); t.e.launch (b); t.run (0.3); t.e.stop(); t.run (0.1);
+    CHECK (! t.e.running.load() && (int64_t) t.e.displayPos.load() == tc::labelToAbs (set.songs[1].start, r), "stop vuelve al inicio del tema");
+    t.e.setMode (0); t.run (0.1);
+    CHECK (t.e.activeUid.load() == -1 && t.e.cueEnd.load() < 0, "volver a LTC por audio suelta el tema");
+}
+
+static void testPresets()
+{
+    const int before = failures;
+    auto dir = juce::File::createTempFile ("presets");
+    PresetLibrary lib (dir);
+    juce::String err;
+    auto p = Preset::createNew(); p.name = juce::String::fromUTF8 ("Festival «Ñ»"); p.set.rate = tc::R2997DF;
+    auto s = Song::create(); s.name = "Intro"; s.start = validLabel ({ 1, 1, 0, 0 }, p.set.rate); s.seconds = 215; s.chain = true; p.set.songs.push_back (s);
+    CHECK (s.start.f == 2, "drop frame: ;00 no existe en el minuto 1");
+    CHECK (lib.save (p, err) && p.rev == 1, "guardar");
+    CHECK (lib.save (p, err) && p.rev == 2, "rev sube");
+    auto list = lib.scan();
+    CHECK (list.size() == 1 && list[0].name == p.name && list[0].id == p.id, "biblioteca");
+    Preset q;
+    CHECK (PresetLibrary::load (list[0].file, q, err) && q.contentKey() == p.contentKey(), "ida y vuelta");
+    CHECK (q.set.songs[0].start.f == 2 && q.set.songs[0].seconds == 215 && q.set.songs[0].chain, "datos del tema");
+
+    // claves desconocidas y versiones futuras
+    auto v = q.toVar(); v.getDynamicObject()->setProperty ("futuro", 7);
+    v["datos"]["canciones"][0].getDynamicObject()->setProperty ("color", "rojo");
+    CHECK (Preset::fromText (juce::JSON::toString (v), q, err), "leer con claves extra");
+    CHECK ((int) q.toVar()["futuro"] == 7 && q.toVar()["datos"]["canciones"][0]["color"].toString() == "rojo", "conserva claves desconocidas");
+    v.getDynamicObject()->setProperty ("esquema", 2);
+    CHECK (! Preset::fromText (juce::JSON::toString (v), q, err) && err.contains ("nueva"), "rechaza un esquema futuro");
+    CHECK (! Preset::fromText ("{", q, err) && ! Preset::fromText ("[1]", q, err) && ! Preset::fromText ("", q, err), "rechaza basura");
+
+    // guardar como e importar el mismo: nunca pisa
+    const auto oldId = p.id;
+    CHECK (lib.saveAsNew (p, "Copia", err) && p.id != oldId && p.rev == 1 && p.toVar()["origen"]["id"].toString() == oldId, "guardar como");
+    CHECK (lib.importFile (list[0].file, q, err) && q.id != oldId && lib.scan().size() == 3, "importar duplicado");
+    // un id malicioso no puede salir de la carpeta
+    auto evil = p.toVar(); evil.getDynamicObject()->setProperty ("id", "../../fuera");
+    CHECK (Preset::fromText (juce::JSON::toString (evil), q, err) && ! q.id.contains ("."), "id saneado");
+    dir.getChildFile ("roto.oscpreset").replaceWithText ("{ roto");
+    int bad = 0; for (auto& e : lib.scan()) bad += e.error.isNotEmpty();
+    CHECK (bad == 1, "un archivo roto se avisa y no molesta");
+
+    SetList l;
+    CHECK (l.suggestedStart().h == 1, "primer tema a la 01:00");
+    auto x = Song::create(); x.start = { 1, 0, 0, 0 }; x.seconds = 300; auto y = Song::create(); y.start = { 1, 4, 0, 0 };
+    auto z = Song::create(); z.start = { 2, 0, 0, 0 }; l.songs = { x, y, z };
+    CHECK (l.overlapOf (0) == 1 && l.overlapOf (1) == 0 && l.overlapOf (2) == -1, "solapes");
+    CHECK (l.suggestedStart().h == 3, "siguiente hora libre");
+    dir.deleteRecursively();
+    std::printf ("[presets] %s\n", failures == before ? "ok" : "con fallos");
+}
+
 int main()
 {
     juce::ScopedJuceInitialiser_GUI init;
@@ -165,6 +292,8 @@ int main()
     testEngine (tc::R25, { 1, 0, 0, 0 }, 1.03);   // varispeed
     testDropouts();
     testGenerator();
+    for (int i = 0; i < tc::NumRates; ++i) testSetList (i);
+    testPresets();
     std::printf (failures ? "\n%d FALLOS\n" : "\nTODO OK\n", failures);
     return failures ? 1 : 0;
 }
