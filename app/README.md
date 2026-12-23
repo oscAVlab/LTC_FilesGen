@@ -22,13 +22,17 @@ Hasta la v0.1 se llamaba «osc[AV]lab LTC». Tiene tres partes:
 
 Las salidas son comunes a LTC > MTC y Set list: el puerto MIDI virtual «osc[AV]lab MTC» (no hace falta el IAC Driver) o cualquier interfaz MIDI, y opcionalmente LTC por una salida de audio.
 
+## Ventana
+
+La app se adapta al tamaño de la ventana. En ventanas grandes todo crece; en estrechas las columnas se apilan, los temas pasan a dos líneas, los presets se abren con un botón y las salidas se pliegan en una línea. Cambiar el tamaño no toca el timecode ni lo que se esté escribiendo. Recuerda el tamaño y el sitio al cerrar.
+
 ## Presets
 
 Cada set guardado es un archivo `.oscpreset` (JSON) en `~/Library/Application Support/oscAVlab/Presets/ltc/`. Se pueden importar y exportar desde la app.
 
 ```json
 { "formato": "oscavlab.preset", "v": 1, "id": "<uuid>", "app": "ltc", "tipo": "setlist", "esquema": 1,
-  "appVersion": "0.2", "nombre": "Festival", "rev": 1, "creado": "<ISO UTC>", "modificado": "<ISO UTC>",
+  "appVersion": "0.3", "nombre": "Festival", "rev": 1, "creado": "<ISO UTC>", "modificado": "<ISO UTC>",
   "etiquetas": [], "notas": "", "origen": null,
   "datos": { "fps": "25", "canciones": [
     { "id": "<uuid>", "nombre": "Intro", "inicio": "01:00:00:00", "duracion": "00:03:20", "alTerminar": "siguiente" } ] } }

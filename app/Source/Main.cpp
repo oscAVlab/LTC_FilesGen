@@ -18,13 +18,19 @@ private:
         Window() : DocumentWindow ("Generador LTC", juce::Colour (0xff0d0d0c), allButtons)
         {
             setUsingNativeTitleBar (true);
-            setContentOwned (new ltcapp::MainComponent(), true);
+            auto* c = new ltcapp::ScaledContent();
+            props = &c->main.getProps();
+            setContentOwned (c, true);
             setResizable (true, false);
-            setResizeLimits (1120, 720, 3000, 2000);
+            setResizeLimits (390, 450, 10000, 10000);
             centreWithSize (getWidth(), getHeight());
+            const auto saved = props->getValue ("window");      // vuelve al tamaño y sitio de la última vez
+            if (saved.isNotEmpty()) restoreWindowStateFromString (saved);
             setVisible (true);
         }
+        ~Window() override { props->setValue ("window", getWindowStateAsString()); }
         void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
+        juce::PropertiesFile* props = nullptr;
     };
     std::unique_ptr<Window> window;
 };

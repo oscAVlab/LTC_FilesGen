@@ -36,6 +36,34 @@ void styleEditor (juce::TextEditor& e, const juce::String& v)
     e.applyFontToAllText (mono (18.0f));
 }
 
+void releaseKeyboard (juce::Component& from)
+{
+    for (auto* p = from.getParentComponent(); p != nullptr; p = p->getParentComponent())
+        if (p->getWantsKeyboardFocus()) { p->grabKeyboardFocus(); return; }
+}
+
+int flowColumns (juce::Rectangle<int> area, const std::array<int, 3>& h, std::array<juce::Rectangle<int>, 3>& out)
+{
+    const int gap = 36, w = area.getWidth(), x = area.getX(), y = area.getY();
+    if (w >= 880)
+    {
+        const int cw = (w - 2 * gap) / 3;
+        for (int i = 0; i < 3; ++i) out[(size_t) i] = { x + i * (cw + gap), y, i == 2 ? w - 2 * (cw + gap) : cw, h[(size_t) i] };
+        return juce::jmax (h[0], h[1], h[2]);
+    }
+    if (w >= 580)
+    {
+        const int cw = (w - gap) / 2, top = juce::jmax (h[0], h[1]);
+        out[0] = { x, y, cw, h[0] };
+        out[1] = { x + cw + gap, y, w - cw - gap, h[1] };
+        out[2] = { x, y + top + 28, w, h[2] };
+        return top + 28 + h[2];
+    }
+    int yy = y;
+    for (int i = 0; i < 3; ++i) { out[(size_t) i] = { x, yy, w, h[(size_t) i] }; yy += h[(size_t) i] + 28; }
+    return yy - 28 - y;
+}
+
 void setTint (juce::Label& l, Tint t)
 {
     l.getProperties().set ("tint", (int) t);
@@ -132,7 +160,7 @@ TimeBoxes::TimeBoxes (int n) : num (n)
             if (i + 1 < num && box[(size_t) i].getText().length() == 2) box[(size_t) i + 1].grabKeyboardFocus();
         };
         b.onFocusLost = [this, i] { box[(size_t) i].setHighlightedRegion ({}); if (onDone) onDone(); };
-        b.onReturnKey = b.onEscapeKey = [this] { if (auto* p = findParentComponentOfClass<juce::DocumentWindow>()) p->getContentComponent()->grabKeyboardFocus(); };
+        b.onReturnKey = b.onEscapeKey = [this] { releaseKeyboard (*this); };
     }
 }
 void TimeBoxes::setValues (std::array<int, 4> v)
@@ -210,18 +238,19 @@ void ClockView::paint (juce::Graphics& g)
     g.fillRect (base.withTop (base.getBottom() - 1));
     if (progress >= 0) { g.setColour (accent); g.fillRect (base.withWidth (juce::roundToInt (base.getWidth() * progress))); }
 
-    auto side = r.removeFromRight (r.getWidth() * 36 / 100).withTrimmedTop (12);
+    const bool small = r.getHeight() < 110;
+    auto side = r.removeFromRight (r.getWidth() * 36 / 100).withTrimmedTop (small ? 4 : 12);
     if (song.isNotEmpty())
     {
         g.setColour (text);
         g.setFont (sans (20.0f, true));
-        g.drawText (song, r.removeFromTop (30).withTrimmedTop (4), juce::Justification::centredLeft);
+        g.drawText (song, r.removeFromTop (small ? 26 : 30).withTrimmedTop (4), juce::Justification::centredLeft);
     }
     g.setColour (text);
     g.setFont (mono ((float) juce::jmin (84, r.getHeight() - 8, r.getWidth() / 7)));
     g.drawText (tcText, r, juce::Justification::centredLeft);
 
-    auto pill = side.removeFromTop (32).removeFromRight (160);
+    auto pill = side.removeFromTop (small ? 26 : 32).removeFromRight (160);
     g.setColour (stateOk ? accent : line);
     if (stateOk) g.fillRoundedRectangle (pill.toFloat(), 3.0f); else g.drawRoundedRectangle (pill.toFloat().reduced (0.5f), 3.0f, 1.0f);
     g.setColour (stateOk ? ink : dim);
@@ -230,13 +259,13 @@ void ClockView::paint (juce::Graphics& g)
     if (leftText.isNotEmpty())
     {
         g.setColour (text);
-        g.setFont (mono (22.0f));
-        g.drawText (leftText, side.removeFromTop (34), juce::Justification::centredRight);
+        g.setFont (mono (small ? 18.0f : 22.0f));
+        g.drawText (leftText, side.removeFromTop (small ? 26 : 34), juce::Justification::centredRight);
     }
     g.setColour (dim);
     g.setFont (sans (13.0f));
     g.drawText (rateText, side.removeFromTop (22), juce::Justification::centredRight);
-    g.drawFittedText (infoText, side.removeFromTop (34), juce::Justification::topRight, 2);
+    if (side.getHeight() >= 16) g.drawFittedText (infoText, side.removeFromTop (34), juce::Justification::topRight, 2);
 }
 
 // ---------------------------------------------------------------- salidas
@@ -244,6 +273,9 @@ OutputBar::OutputBar (Engine& e, MidiOut& m, juce::AudioDeviceManager& d, juce::
 {
     for (juce::Component* c : { (juce::Component*) &audioBtn, (juce::Component*) &refreshBtn, (juce::Component*) &dest, (juce::Component*) &outCh,
                                 (juce::Component*) &ltcOut, (juce::Component*) &outMeter }) { addAndMakeVisible (c); c->setWantsKeyboardFocus (false); }
+    addChildComponent (toggle);
+    toggle.setWantsKeyboardFocus (false);
+    toggle.onClick = [this] { open = ! open; toggle.setToggleState (open, juce::dontSendNotification); if (onToggle) onToggle(); };
     audioBtn.onClick = [this]
     {
         auto* sel = new juce::AudioDeviceSelectorComponent (dm, 0, 8, 0, 8, false, false, false, false);
@@ -300,25 +332,63 @@ void OutputBar::refreshDestinations()
 void OutputBar::refresh()
 {
     outMeter.setLevel (engine.ltcOut.load() && engine.mode.load() != 0 ? engine.outLevel.load() : 0.0f);
+    const auto t = "MTC: " + dest.getText() + (engine.ltcOut.load() ? "     LTC: " + outCh.getText() : juce::String ("     LTC por audio: no"));
+    if (t != summary) { summary = t; if (collapsible) repaint(); }
 }
+
+void OutputBar::setCollapsible (bool c)
+{
+    collapsible = c;
+    toggle.setVisible (c);
+    for (juce::Component* k : { (juce::Component*) &audioBtn, (juce::Component*) &refreshBtn, (juce::Component*) &dest, (juce::Component*) &outCh,
+                                (juce::Component*) &ltcOut, (juce::Component*) &outMeter }) k->setVisible (isOpen());
+}
+
+// Coloca los controles en tantas líneas como haga falta. Devuelve el alto.
+int OutputBar::layout (int width, bool apply)
+{
+    int y = 0;
+    if (collapsible)
+    {
+        if (apply) toggle.setBounds (0, 9, 96, 28);
+        y = 44;
+        if (! open) return y;
+    }
+    const int lineH = 60;
+    int x = 0; bool any = false;
+    auto place = [&] (int w) { if (any && x + w > width) { x = 0; y += lineH; } any = true; const juce::Rectangle<int> r (x, y + 30, juce::jmin (w, width), 32); x += w + 24; return r; };
+    auto r1 = place (170);
+    auto r2 = place (344);
+    auto r3 = place (170);
+    auto r4 = place (300);
+    if (apply)
+    {
+        r4.setRight (width);
+        audioBtn.setBounds (r1);
+        refreshBtn.setBounds (r2.removeFromRight (106)); r2.removeFromRight (8);
+        dest.setBounds (r2);
+        ltcOut.setBounds (r3);
+        outCh.setBounds (r4.removeFromLeft (juce::jmin (220, r4.getWidth() * 2 / 3))); r4.removeFromLeft (12);
+        outMeter.setBounds (r4.withSizeKeepingCentre (r4.getWidth(), 12));
+    }
+    return y + 74;
+}
+
+int OutputBar::heightFor (int width) { return layout (width, false); }
+void OutputBar::resized() { layout (getWidth(), true); }
 
 void OutputBar::paint (juce::Graphics& g)
 {
     g.setColour (line);
     g.fillRect (0, 0, getWidth(), 1);
+    if (collapsible)
+    {
+        g.setColour (dim);
+        g.setFont (sans (13.0f));
+        g.drawText (summary, 108, 9, getWidth() - 108, 28, juce::Justification::centredLeft);
+    }
     captionAbove (g, audioBtn, "Audio");
     captionAbove (g, dest, "Puerto MTC");
     captionAbove (g, outCh, "Canal de salida LTC");
-}
-
-void OutputBar::resized()
-{
-    auto r = getLocalBounds().withTrimmedTop (34).withHeight (32);
-    audioBtn.setBounds (r.removeFromLeft (170)); r.removeFromLeft (24);
-    dest.setBounds (r.removeFromLeft (230)); r.removeFromLeft (8);
-    refreshBtn.setBounds (r.removeFromLeft (106)); r.removeFromLeft (24);
-    ltcOut.setBounds (r.removeFromLeft (170)); r.removeFromLeft (8);
-    outCh.setBounds (r.removeFromLeft (juce::jmin (220, r.getWidth() * 2 / 3))); r.removeFromLeft (12);
-    outMeter.setBounds (r.withSizeKeepingCentre (r.getWidth(), 12));
 }
 } // namespace ltcapp

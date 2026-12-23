@@ -24,8 +24,10 @@ public:
     void resized() override;
     void refresh();                      // llamado por el timer de la ventana
     void refreshChannels();
+    int heightFor (int width);
 
 private:
+    int layout (int width, bool apply);
     void changeListenerCallback (juce::ChangeBroadcaster*) override { refreshChannels(); }
     void setMode (int m);
     void showMode();
@@ -42,7 +44,7 @@ private:
     juce::Slider offset;
     juce::Label stats, guide, setNote;
 
-    juce::Rectangle<int> colSrc, colOut, colGuide;
+    std::array<juce::Rectangle<int>, 3> cols;
     int shownMode = -1;
     bool ready = false;
 };
@@ -54,8 +56,10 @@ public:
     ~FilesPage() override;
     void paint (juce::Graphics&) override;
     void resized() override;
+    int heightFor (int width) { return layout (width, false); }
 
 private:
+    int layout (int width, bool apply);
     void run() override;
     void start();
     juce::PropertiesFile& props;
@@ -65,7 +69,7 @@ private:
     juce::Label status;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::File outDir;
-    juce::Rectangle<int> c1, c2, c3;
+    std::array<juce::Rectangle<int>, 3> cols;
 };
 
 class MainComponent : public juce::Component, private juce::Timer
@@ -79,6 +83,7 @@ public:
     void showPage (int p);               // 0 LTC > MTC, 1 Generador de Archivos, 2 Set list
     void setDark (bool);
     Engine& getEngine() { return engine; }
+    juce::PropertiesFile& getProps() { return *appProps.getUserSettings(); }
 
 private:
     void timerCallback() override;
@@ -97,8 +102,21 @@ private:
     OutputBar outputs;
     juce::TextButton tabs[3] { juce::TextButton ("LTC > MTC"), juce::TextButton ("Generador de Archivos"), juce::TextButton ("Set list") };
     juce::TextButton theme;
+    juce::Viewport mtcView, filesView;   // si la ventana es baja, estas páginas se desplazan
     juce::TooltipWindow tips { this };
+    int headH = 64, footH = 36, margin = 32;
     juce::Image logoLight, logoDark;
     int page = 0;
+};
+
+// Ajusta la escala al tamaño de la ventana: en ventanas grandes todo crece, en las muy pequeñas encoge un poco.
+// La recolocación la hace cada página. Sólo cambia el dibujo: el audio y el MIDI van en sus propios hilos.
+class ScaledContent : public juce::Component
+{
+public:
+    ScaledContent() { addAndMakeVisible (main); setSize (main.getWidth(), main.getHeight()); }
+    void resized() override;
+    static float scaleFor (int w, int h);
+    MainComponent main;
 };
 } // namespace ltcapp

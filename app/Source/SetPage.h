@@ -20,6 +20,7 @@ private:
     class Row;
     // ---- set ----
     void rebuildRows();
+    void layoutPresets (juce::Rectangle<int>);
     void changed();                                  // algo del set ha cambiado: motor, avisos y copia de trabajo
     void pushUndo();
     void undo();
@@ -67,6 +68,7 @@ private:
     juce::ComboBox rate;
     juce::TextButton add { U ("AÑADIR TEMA") }, undoBtn { "DESHACER" };
     juce::TextButton go { "LANZAR" }, pause { "PAUSA" }, stop { "STOP" };
+    juce::TextButton presetsBtn { "PRESETS" };       // sólo en ventanas estrechas: cambia temas por presets
     juce::Viewport view;
     juce::Component rowsHolder;
     std::vector<std::unique_ptr<Row>> rows;
@@ -76,5 +78,7 @@ private:
     juce::TextButton save { "GUARDAR" }, saveAs { "GUARDAR COMO" }, fresh { "NUEVO" }, del { "BORRAR" }, imp { "IMPORTAR" }, exp { "EXPORTAR" };
     std::unique_ptr<juce::FileChooser> chooser;
     juce::Rectangle<int> header, side;
+    bool compact = false, twoLines = false, showPresets = false;
+    int rowH = 46;
 };
 } // namespace ltcapp

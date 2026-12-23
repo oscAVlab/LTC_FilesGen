@@ -1,6 +1,7 @@
 # Cambios
 
 ## 2026-12-23
+- **App Mac v0.3**: se adapta a cualquier tamaño de ventana (escala y recoloca) sin interrumpir el timecode, y recuerda tamaño y posición. Icono propio, provisional.
 - **App Mac v0.2**: pasa a llamarse **Generador LTC**. Tres partes: LTC > MTC, Generador de Archivos y **Set list** (nuevo), con temas de inicio H:M:S:F, lanzamiento, encadenado y presets `.oscpreset`.
 - Marca: sólo la marca arriba, logotipo completo pequeño abajo a la derecha, modos paper y dark, Roboto incluida.
 - Las salidas (audio, puerto MTC, LTC por audio) pasan a una barra común.
